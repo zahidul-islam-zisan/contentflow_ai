@@ -1,0 +1,788 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [pg_trgm]
+}
+
+enum Role {
+  ADMIN
+}
+
+enum ContentType {
+  ARTICLE
+  SOCIAL_POST
+}
+
+enum ContentStatus {
+  DRAFT
+  READY
+  ARCHIVED
+}
+
+enum Platform {
+  FACEBOOK
+  LINKEDIN
+  INSTAGRAM
+  WEBSITE
+  WHATSAPP
+}
+
+enum VariantStatus {
+  DRAFT
+  READY
+  OUTDATED
+  ARCHIVED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+  DOCUMENT
+}
+
+enum PublishBehavior {
+  DRAFT
+  PUBLISH
+  SCHEDULE
+}
+
+enum AiReplyMode {
+  AUTOMATIC
+  MANUAL
+}
+
+enum AiHandoverPolicy {
+  LOW_CONFIDENCE
+  KEYWORDS
+  ALWAYS
+}
+
+enum NotificationTone {
+  INFO
+  SUCCESS
+  WARNING
+  DANGER
+}
+
+enum SocialAccountPlatform {
+  FACEBOOK
+  LINKEDIN
+  INSTAGRAM
+}
+
+enum ConnectionStatus {
+  CONNECTED
+  DISCONNECTED
+  EXPIRED
+  ERROR
+}
+
+enum WebsiteType {
+  WORDPRESS
+  CUSTOM_API
+}
+
+enum WebsiteAuthType {
+  NONE
+  BEARER_TOKEN
+  API_KEY_HEADER
+  BASIC_AUTH
+}
+
+enum PublishingTargetType {
+  SOCIAL_ACCOUNT
+  WEBSITE_INTEGRATION
+}
+
+enum PublishingStatus {
+  DRAFT
+  SCHEDULED
+  QUEUED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+enum MessagingPlatform {
+  WHATSAPP
+  MESSENGER
+}
+
+enum OutOfScopePolicy {
+  FALLBACK
+  HANDOVER
+  IGNORE
+}
+
+enum ConversationStatus {
+  AI_HANDLED
+  HUMAN_HANDLED
+  PENDING_APPROVAL
+  ESCALATED
+}
+
+enum MessageSender {
+  CUSTOMER
+  AI
+  HUMAN
+}
+
+enum MessageDeliveryStatus {
+  RECEIVED
+  DRAFT_PENDING
+  SENT
+  FAILED
+}
+
+enum KnowledgeCategory {
+  BUSINESS_INFO
+  PRODUCT_SERVICE
+  FAQ
+  PRICING
+  DOCUMENT
+  MANUAL_TEXT
+  WEBSITE_URL
+}
+
+enum KnowledgeIndexStatus {
+  PENDING
+  PROCESSING
+  INDEXED
+  FAILED
+}
+
+enum AutomationLogStatus {
+  AUTO_REPLIED
+  PENDING_APPROVAL
+  HUMAN_REPLIED
+  ESCALATED
+  FAILED
+}
+
+enum AiGenerationTaskType {
+  GENERATE_ARTICLE
+  REWRITE_NEWS
+  SUMMARIZE_NEWS
+  GENERATE_CAPTIONS
+  GENERATE_HASHTAGS
+  SEO_OPTIMIZATION
+  GENERATE_REPLY
+}
+
+enum AiGenerationStatus {
+  SUCCEEDED
+  FAILED
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+model User {
+  id                  String               @id @default(uuid()) @db.Uuid
+  email               String               @unique
+  passwordHash        String               @map("password_hash")
+  name                String
+  role                Role                 @default(ADMIN)
+  isActive            Boolean              @default(true) @map("is_active")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  refreshSessions     RefreshSession[]
+  contents            Content[]
+  mediaAssets         MediaAsset[]
+  workspacePreference WorkspacePreference?
+  notifications       Notification[]
+  socialAccounts      SocialAccount[]
+  websiteIntegrations WebsiteIntegration[]
+  publishingJobs      PublishingJob[]
+  messagingChannels   MessagingChannel[]
+  conversations       Conversation[]
+  messages            Message[]
+  knowledgeSources    KnowledgeSource[]
+  knowledgeChunks     KnowledgeChunk[]
+  automationLogs      AutomationLog[]
+  aiGenerationRuns    AiGenerationRun[]
+  webhookEventLogs    WebhookEventLog[]
+
+  @@map("users")
+}
+
+model RefreshSession {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @map("token_hash")
+  familyId   String    @map("family_id") @db.Uuid
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  replacedBy String?   @map("replaced_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_sessions")
+}
+
+model Content {
+  id               String        @id @default(uuid()) @db.Uuid
+  userId           String        @map("user_id") @db.Uuid
+  currentVersionId String?       @unique @map("current_version_id") @db.Uuid
+  title            String
+  slug             String?
+  category         String?
+  description      String?
+  contentType      ContentType   @map("content_type")
+  status           ContentStatus @default(DRAFT)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentVersion   ContentVersion?   @relation("CurrentContentVersion", fields: [currentVersionId, id], references: [id, contentId], onDelete: NoAction, onUpdate: NoAction)
+  versions         ContentVersion[]  @relation("ContentVersions")
+  variants         ContentVariant[]
+  mediaLinks       ContentMedia[]
+  publishingJobs   PublishingJob[]
+  aiGenerationRuns AiGenerationRun[]
+
+  @@unique([userId, slug])
+  @@unique([currentVersionId, id])
+  @@unique([id, userId])
+  @@index([userId, status, contentType])
+  @@index([userId, createdAt])
+  @@index([title(ops: raw("gin_trgm_ops"))], map: "contents_title_trgm_idx", type: Gin)
+  @@map("contents")
+}
+
+model ContentVersion {
+  id            String      @id @default(uuid()) @db.Uuid
+  contentId     String      @map("content_id") @db.Uuid
+  versionNumber Int         @map("version_number")
+  title         String
+  slug          String?
+  category      String?
+  description   String?
+  contentType   ContentType @map("content_type")
+  body          Json        @db.JsonB
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  content          Content           @relation("ContentVersions", fields: [contentId], references: [id], onDelete: Cascade)
+  currentFor       Content?          @relation("CurrentContentVersion")
+  variants         ContentVariant[]
+  publishingJobs   PublishingJob[]
+  aiGenerationRuns AiGenerationRun[]
+
+  @@unique([contentId, versionNumber])
+  @@unique([id, contentId])
+  @@index([contentId, createdAt])
+  @@map("content_versions")
+}
+
+model ContentVariant {
+  id              String        @id @default(uuid()) @db.Uuid
+  contentId       String        @map("content_id") @db.Uuid
+  sourceVersionId String        @map("source_version_id") @db.Uuid
+  platform        Platform
+  status          VariantStatus @default(DRAFT)
+  title           String?
+  caption         String?
+  hashtags        String[]      @default([])
+  body            Json          @db.JsonB
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  content        Content         @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  sourceVersion  ContentVersion  @relation(fields: [sourceVersionId, contentId], references: [id, contentId], onDelete: Restrict, onUpdate: NoAction)
+  mediaLinks     ContentMedia[]
+  publishingJobs PublishingJob[]
+
+  @@unique([id, contentId])
+  @@index([contentId, sourceVersionId, platform])
+  @@index([contentId, status])
+  @@map("content_variants")
+}
+
+model MediaAsset {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  url        String
+  storageKey String?   @map("storage_key")
+  fileName   String    @map("file_name")
+  mimeType   String    @map("mime_type")
+  mediaType  MediaType @map("media_type")
+  sizeBytes  Int       @map("size_bytes")
+  width      Int?
+  height     Int?
+  altText    String?   @map("alt_text")
+  metadata   Json?     @db.JsonB
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contentLinks ContentMedia[]
+
+  @@index([userId, mediaType])
+  @@index([userId, createdAt])
+  @@map("media_assets")
+}
+
+model ContentMedia {
+  id           String   @id @default(uuid()) @db.Uuid
+  mediaAssetId String   @map("media_asset_id") @db.Uuid
+  contentId    String?  @map("content_id") @db.Uuid
+  variantId    String?  @map("variant_id") @db.Uuid
+  position     Int      @default(0)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  mediaAsset MediaAsset      @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  content    Content?        @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  variant    ContentVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaAssetId, contentId])
+  @@unique([mediaAssetId, variantId])
+  @@index([contentId, position])
+  @@index([variantId, position])
+  @@map("content_media")
+}
+
+model WorkspacePreference {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  userId                 String                  @unique @map("user_id") @db.Uuid
+  organizationName       String?                 @map("organization_name")
+  defaultLanguage        String                  @default("English") @map("default_language")
+  timezone               String                  @default("UTC")
+  defaultTone            String                  @default("Professional") @map("default_tone")
+  defaultWebsiteId       String?                 @map("default_website_id") @db.Uuid
+  defaultPublishBehavior PublishBehavior         @default(DRAFT) @map("default_publish_behavior")
+  defaultPlatforms       SocialAccountPlatform[] @default([]) @map("default_platforms")
+  autoPublish            Boolean                 @default(false) @map("auto_publish")
+  bestTimeOptimization   Boolean                 @default(true) @map("best_time_optimization")
+  seoAutoMeta            Boolean                 @default(true) @map("seo_auto_meta")
+  seoAutoSlug            Boolean                 @default(true) @map("seo_auto_slug")
+  aiDefaultMode          AiReplyMode             @default(MANUAL) @map("ai_default_mode")
+  aiDefaultTone          String                  @default("Professional") @map("ai_default_tone")
+  aiConfidenceThreshold  Float                   @default(0.75) @map("ai_confidence_threshold")
+  aiHandoverPolicy       AiHandoverPolicy        @default(LOW_CONFIDENCE) @map("ai_handover_policy")
+  kbAutoReindex          Boolean                 @default(true) @map("kb_auto_reindex")
+  kbStaleReminder        Boolean                 @default(true) @map("kb_stale_reminder")
+  notifyIncomingMessages Boolean                 @default(true) @map("notify_incoming_messages")
+  notifyPendingApprovals Boolean                 @default(true) @map("notify_pending_approvals")
+  notifyPublishSuccess   Boolean                 @default(true) @map("notify_publish_success")
+  notifyPublishFailures  Boolean                 @default(true) @map("notify_publish_failures")
+  notifyAutomationErrors Boolean                 @default(true) @map("notify_automation_errors")
+  notifyWeeklyDigest     Boolean                 @default(false) @map("notify_weekly_digest")
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultWebsite WebsiteIntegration? @relation("DefaultWorkspaceWebsite", fields: [defaultWebsiteId, userId], references: [id, userId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("workspace_preferences")
+}
+
+model Notification {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @map("user_id") @db.Uuid
+  category   String
+  title      String
+  detail     String
+  tone       NotificationTone @default(INFO)
+  isRead     Boolean          @default(false) @map("is_read")
+  readAt     DateTime?        @map("read_at") @db.Timestamptz(3)
+  entityType String?          @map("entity_type")
+  entityId   String?          @map("entity_id") @db.Uuid
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model SocialAccount {
+  id                    String                @id @default(uuid()) @db.Uuid
+  userId                String                @map("user_id") @db.Uuid
+  platform              SocialAccountPlatform
+  externalAccountId     String                @map("external_account_id")
+  displayName           String                @map("display_name")
+  handle                String?
+  avatarUrl             String?               @map("avatar_url")
+  followersCount        Int?                  @map("followers_count")
+  status                ConnectionStatus      @default(CONNECTED)
+  encryptedAccessToken  String?               @map("encrypted_access_token")
+  encryptedRefreshToken String?               @map("encrypted_refresh_token")
+  tokenExpiresAt        DateTime?             @map("token_expires_at") @db.Timestamptz(3)
+  scopes                String[]              @default([])
+  connectedAt           DateTime?             @map("connected_at") @db.Timestamptz(3)
+  lastSyncedAt          DateTime?             @map("last_synced_at") @db.Timestamptz(3)
+  lastError             String?               @map("last_error")
+  createdAt             DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  publishingJobs PublishingJob[]
+
+  @@unique([userId, platform, externalAccountId])
+  @@unique([id, userId])
+  @@index([userId, platform, status])
+  @@index([userId, status])
+  @@map("social_accounts")
+}
+
+model WebsiteIntegration {
+  id                   String           @id @default(uuid()) @db.Uuid
+  userId               String           @map("user_id") @db.Uuid
+  name                 String
+  siteUrl              String           @map("site_url")
+  type                 WebsiteType
+  status               ConnectionStatus @default(CONNECTED)
+  isPublishingActive   Boolean          @default(true) @map("is_publishing_active")
+  defaultCategory      String           @default("News") @map("default_category")
+  wpUsername           String?          @map("wp_username")
+  authType             WebsiteAuthType? @map("auth_type")
+  apiBaseUrl           String?          @map("api_base_url")
+  publishEndpoint      String?          @map("publish_endpoint")
+  encryptedCredentials String?          @map("encrypted_credentials")
+  connectedAt          DateTime?        @map("connected_at") @db.Timestamptz(3)
+  lastSyncAt           DateTime?        @map("last_sync_at") @db.Timestamptz(3)
+  lastError            String?          @map("last_error")
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultForWorkspaces WorkspacePreference[] @relation("DefaultWorkspaceWebsite")
+  publishingJobs       PublishingJob[]
+
+  @@unique([userId, siteUrl])
+  @@unique([id, userId])
+  @@index([userId, type, status])
+  @@map("website_integrations")
+}
+
+model PublishingJob {
+  id                   String               @id @default(uuid()) @db.Uuid
+  userId               String               @map("user_id") @db.Uuid
+  contentId            String               @map("content_id") @db.Uuid
+  sourceVersionId      String               @map("source_version_id") @db.Uuid
+  contentVariantId     String?              @map("content_variant_id") @db.Uuid
+  targetType           PublishingTargetType @map("target_type")
+  socialAccountId      String?              @map("social_account_id") @db.Uuid
+  websiteIntegrationId String?              @map("website_integration_id") @db.Uuid
+  platform             Platform
+  status               PublishingStatus     @default(DRAFT)
+  scheduledAt          DateTime?            @map("scheduled_at") @db.Timestamptz(3)
+  queuedAt             DateTime?            @map("queued_at") @db.Timestamptz(3)
+  publishedAt          DateTime?            @map("published_at") @db.Timestamptz(3)
+  attemptCount         Int                  @default(0) @map("attempt_count")
+  maxAttempts          Int                  @default(3) @map("max_attempts")
+  nextRetryAt          DateTime?            @map("next_retry_at") @db.Timestamptz(3)
+  idempotencyKey       String?              @map("idempotency_key")
+  externalPostId       String?              @map("external_post_id")
+  externalPostUrl      String?              @map("external_post_url")
+  errorMessage         String?              @map("error_message")
+  payloadSnapshot      Json                 @map("payload_snapshot") @db.JsonB
+  latestReach          Int                  @default(0) @map("latest_reach")
+  latestLikes          Int                  @default(0) @map("latest_likes")
+  latestComments       Int                  @default(0) @map("latest_comments")
+  latestShares         Int                  @default(0) @map("latest_shares")
+  metricsSyncedAt      DateTime?            @map("metrics_synced_at") @db.Timestamptz(3)
+  createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user               User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content            Content                     @relation(fields: [contentId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+  sourceVersion      ContentVersion              @relation(fields: [sourceVersionId, contentId], references: [id, contentId], onDelete: NoAction, onUpdate: NoAction)
+  contentVariant     ContentVariant?             @relation(fields: [contentVariantId, contentId], references: [id, contentId], onDelete: NoAction, onUpdate: NoAction)
+  socialAccount      SocialAccount?              @relation(fields: [socialAccountId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  websiteIntegration WebsiteIntegration?         @relation(fields: [websiteIntegrationId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  metricSnapshots    PublicationMetricSnapshot[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status, scheduledAt])
+  @@index([userId, targetType, status, updatedAt])
+  @@index([userId, platform, status, publishedAt])
+  @@index([userId, status, latestReach])
+  @@index([contentId, sourceVersionId])
+  @@map("publishing_jobs")
+}
+
+model PublicationMetricSnapshot {
+  id              String   @id @default(uuid()) @db.Uuid
+  publishingJobId String   @map("publishing_job_id") @db.Uuid
+  capturedAt      DateTime @default(now()) @map("captured_at") @db.Timestamptz(3)
+  reach           Int      @default(0)
+  impressions     Int      @default(0)
+  likes           Int      @default(0)
+  comments        Int      @default(0)
+  shares          Int      @default(0)
+  clicks          Int      @default(0)
+  rawMetrics      Json?    @map("raw_metrics") @db.JsonB
+
+  publishingJob PublishingJob @relation(fields: [publishingJobId], references: [id], onDelete: Cascade)
+
+  @@index([publishingJobId, capturedAt])
+  @@map("publication_metric_snapshots")
+}
+
+model MessagingChannel {
+  id                    String            @id @default(uuid()) @db.Uuid
+  userId                String            @map("user_id") @db.Uuid
+  channel               MessagingPlatform
+  status                ConnectionStatus  @default(CONNECTED)
+  isAutomationEnabled   Boolean           @default(false) @map("is_automation_enabled")
+  replyMode             AiReplyMode       @default(MANUAL) @map("reply_mode")
+  displayName           String            @map("display_name")
+  phoneNumber           String?           @map("phone_number")
+  externalAccountId     String            @map("external_account_id")
+  encryptedAccessToken  String?           @map("encrypted_access_token")
+  encryptedVerifyToken  String?           @map("encrypted_verify_token")
+  tokenExpiresAt        DateTime?         @map("token_expires_at") @db.Timestamptz(3)
+  welcomeMessage        String?           @map("welcome_message")
+  fallbackMessage       String?           @map("fallback_message")
+  handoverEnabled       Boolean           @default(true) @map("handover_enabled")
+  handoverKeywords      String[]          @default([]) @map("handover_keywords")
+  confidenceThreshold   Float             @default(0.75) @map("confidence_threshold")
+  businessHoursEnabled  Boolean           @default(false) @map("business_hours_enabled")
+  businessHoursTimezone String            @default("UTC") @map("business_hours_timezone")
+  businessHoursStart    String?           @map("business_hours_start")
+  businessHoursEnd      String?           @map("business_hours_end")
+  outOfHoursMessage     String?           @map("out_of_hours_message")
+  outOfScopePolicy      OutOfScopePolicy  @default(FALLBACK) @map("out_of_scope_policy")
+  receivedCount         Int               @default(0) @map("received_count")
+  aiRepliesCount        Int               @default(0) @map("ai_replies_count")
+  humanRepliesCount     Int               @default(0) @map("human_replies_count")
+  connectedAt           DateTime?         @map("connected_at") @db.Timestamptz(3)
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations    Conversation[]
+  messages         Message[]
+  automationLogs   AutomationLog[]
+  webhookEventLogs WebhookEventLog[]
+
+  @@unique([userId, channel, externalAccountId])
+  @@unique([id, userId])
+  @@unique([id, userId, channel])
+  @@index([userId, channel, status])
+  @@map("messaging_channels")
+}
+
+model Conversation {
+  id                      String             @id @default(uuid()) @db.Uuid
+  userId                  String             @map("user_id") @db.Uuid
+  channelId               String             @map("channel_id") @db.Uuid
+  channel                 MessagingPlatform
+  externalCustomerId      String             @map("external_customer_id")
+  customerName            String             @map("customer_name")
+  customerLocation        String?            @map("customer_location")
+  customerAvatarUrl       String?            @map("customer_avatar_url")
+  status                  ConversationStatus @default(AI_HANDLED)
+  isAutomationPaused      Boolean            @default(false) @map("is_automation_paused")
+  unreadCount             Int                @default(0) @map("unread_count")
+  totalConversationsCount Int                @default(1) @map("total_conversations_count")
+  tags                    String[]           @default([])
+  internalNote            String?            @map("internal_note")
+  firstContactAt          DateTime           @default(now()) @map("first_contact_at") @db.Timestamptz(3)
+  lastMessageAt           DateTime?          @map("last_message_at") @db.Timestamptz(3)
+  lastCustomerMessageAt   DateTime?          @map("last_customer_message_at") @db.Timestamptz(3)
+  createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messagingChannel MessagingChannel @relation(fields: [channelId, userId, channel], references: [id, userId, channel], onDelete: Cascade, onUpdate: NoAction)
+  messages         Message[]
+  automationLogs   AutomationLog[]
+
+  @@unique([channelId, externalCustomerId])
+  @@unique([id, userId])
+  @@unique([id, channelId, userId])
+  @@index([userId, status, lastMessageAt])
+  @@index([userId, channel, unreadCount, lastMessageAt])
+  @@index([userId, isAutomationPaused, lastMessageAt])
+  @@index([customerName(ops: raw("gin_trgm_ops"))], map: "conversations_customer_name_trgm_idx", type: Gin)
+  @@map("conversations")
+}
+
+model Message {
+  id                String                @id @default(uuid()) @db.Uuid
+  userId            String                @map("user_id") @db.Uuid
+  conversationId    String                @map("conversation_id") @db.Uuid
+  channelId         String                @map("channel_id") @db.Uuid
+  sender            MessageSender
+  deliveryStatus    MessageDeliveryStatus @default(RECEIVED) @map("delivery_status")
+  replyModeUsed     AiReplyMode?          @map("reply_mode_used")
+  bodyText          String                @map("body_text")
+  externalMessageId String?               @map("external_message_id")
+  confidenceScore   Float?                @map("confidence_score")
+  retrievedSources  Json?                 @map("retrieved_sources") @db.JsonB
+  isEdited          Boolean               @default(false) @map("is_edited")
+  isApproved        Boolean               @default(false) @map("is_approved")
+  approvedAt        DateTime?             @map("approved_at") @db.Timestamptz(3)
+  sentAt            DateTime?             @map("sent_at") @db.Timestamptz(3)
+  errorMessage      String?               @map("error_message")
+  rawPayload        Json?                 @map("raw_payload") @db.JsonB
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation           Conversation     @relation(fields: [conversationId, channelId, userId], references: [id, channelId, userId], onDelete: Cascade, onUpdate: NoAction)
+  messagingChannel       MessagingChannel @relation(fields: [channelId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+  incomingAutomationLogs AutomationLog[]  @relation("AutomationIncomingMessage")
+  replyAutomationLogs    AutomationLog[]  @relation("AutomationReplyMessage")
+
+  @@unique([channelId, externalMessageId])
+  @@unique([id, userId])
+  @@unique([id, conversationId, userId])
+  @@index([conversationId, createdAt])
+  @@index([userId, deliveryStatus, createdAt])
+  @@index([userId, sender, createdAt])
+  @@map("messages")
+}
+
+model KnowledgeSource {
+  id             String               @id @default(uuid()) @db.Uuid
+  userId         String               @map("user_id") @db.Uuid
+  category       KnowledgeCategory
+  title          String
+  contentText    String               @map("content_text")
+  indexingStatus KnowledgeIndexStatus @default(PENDING) @map("indexing_status")
+  sourceUrl      String?              @map("source_url")
+  fileName       String?              @map("file_name")
+  fileType       String?              @map("file_type")
+  fileSizeBytes  Int?                 @map("file_size_bytes")
+  storageKey     String?              @map("storage_key")
+  metadata       Json?                @db.JsonB
+  chunksCount    Int                  @default(0) @map("chunks_count")
+  indexedAt      DateTime?            @map("indexed_at") @db.Timestamptz(3)
+  errorMessage   String?              @map("error_message")
+  isActive       Boolean              @default(true) @map("is_active")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chunks KnowledgeChunk[]
+
+  @@unique([id, userId])
+  @@index([userId, category, indexingStatus])
+  @@index([userId, isActive, updatedAt])
+  @@index([title(ops: raw("gin_trgm_ops"))], map: "knowledge_sources_title_trgm_idx", type: Gin)
+  @@map("knowledge_sources")
+}
+
+model KnowledgeChunk {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  sourceId            String   @map("source_id") @db.Uuid
+  chunkIndex          Int      @map("chunk_index")
+  chunkText           String   @map("chunk_text")
+  tokenCount          Int      @default(0) @map("token_count")
+  embedding           Float[]  @default([])
+  embeddingDimensions Int?     @map("embedding_dimensions")
+  embeddingModel      String?  @map("embedding_model")
+  metadata            Json?    @db.JsonB
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source KnowledgeSource @relation(fields: [sourceId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([sourceId, chunkIndex])
+  @@index([userId, sourceId])
+  @@map("knowledge_chunks")
+}
+
+model AutomationLog {
+  id                 String              @id @default(uuid()) @db.Uuid
+  userId             String              @map("user_id") @db.Uuid
+  channelId          String              @map("channel_id") @db.Uuid
+  conversationId     String              @map("conversation_id") @db.Uuid
+  incomingMessageId  String?             @map("incoming_message_id") @db.Uuid
+  replyMessageId     String?             @map("reply_message_id") @db.Uuid
+  channel            MessagingPlatform
+  customerName       String              @map("customer_name")
+  incomingText       String              @map("incoming_text")
+  generatedReplyText String?             @map("generated_reply_text")
+  modeUsed           AiReplyMode         @map("mode_used")
+  status             AutomationLogStatus
+  confidenceScore    Float?              @map("confidence_score")
+  retrievedSources   Json                @default("[]") @map("retrieved_sources") @db.JsonB
+  responseTimeMs     Int?                @map("response_time_ms")
+  errorMessage       String?             @map("error_message")
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messagingChannel MessagingChannel @relation(fields: [channelId, userId, channel], references: [id, userId, channel], onDelete: Cascade, onUpdate: NoAction)
+  conversation     Conversation     @relation(fields: [conversationId, channelId, userId], references: [id, channelId, userId], onDelete: Cascade, onUpdate: NoAction)
+  incomingMessage  Message?         @relation("AutomationIncomingMessage", fields: [incomingMessageId, conversationId, userId], references: [id, conversationId, userId], onDelete: NoAction, onUpdate: NoAction)
+  replyMessage     Message?         @relation("AutomationReplyMessage", fields: [replyMessageId, conversationId, userId], references: [id, conversationId, userId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId, createdAt])
+  @@index([userId, status, createdAt])
+  @@index([userId, channel, status, createdAt])
+  @@index([conversationId, createdAt])
+  @@map("automation_logs")
+}
+
+model AiGenerationRun {
+  id               String               @id @default(uuid()) @db.Uuid
+  userId           String               @map("user_id") @db.Uuid
+  contentId        String?              @map("content_id") @db.Uuid
+  sourceVersionId  String?              @map("source_version_id") @db.Uuid
+  taskType         AiGenerationTaskType @map("task_type")
+  status           AiGenerationStatus
+  modelName        String               @map("model_name")
+  language         String?
+  tone             String?
+  targetLength     String?              @map("target_length")
+  targetPlatform   Platform?            @map("target_platform")
+  promptSummary    String?              @map("prompt_summary")
+  inputKeywords    String[]             @default([]) @map("input_keywords")
+  outputSnapshot   Json?                @map("output_snapshot") @db.JsonB
+  promptTokens     Int?                 @map("prompt_tokens")
+  completionTokens Int?                 @map("completion_tokens")
+  durationMs       Int?                 @map("duration_ms")
+  errorMessage     String?              @map("error_message")
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content       Content?        @relation(fields: [contentId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+  sourceVersion ContentVersion? @relation(fields: [sourceVersionId, contentId], references: [id, contentId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId, createdAt])
+  @@index([userId, taskType, status, createdAt])
+  @@index([contentId, createdAt])
+  @@map("ai_generation_runs")
+}
+
+model WebhookEventLog {
+  id              String             @id @default(uuid()) @db.Uuid
+  userId          String?            @map("user_id") @db.Uuid
+  channelId       String?            @map("channel_id") @db.Uuid
+  platform        MessagingPlatform
+  externalEventId String             @map("external_event_id")
+  eventType       String             @map("event_type")
+  status          WebhookEventStatus @default(RECEIVED)
+  payload         Json               @db.JsonB
+  errorMessage    String?            @map("error_message")
+  receivedAt      DateTime           @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt     DateTime?          @map("processed_at") @db.Timestamptz(3)
+
+  user             User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messagingChannel MessagingChannel? @relation(fields: [channelId, userId, platform], references: [id, userId, channel], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([platform, externalEventId])
+  @@index([userId, platform, status, receivedAt])
+  @@index([channelId, receivedAt])
+  @@map("webhook_event_logs")
+}

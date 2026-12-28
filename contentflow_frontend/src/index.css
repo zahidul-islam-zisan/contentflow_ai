@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: 246 247 250;
+  --surface: 255 255 255;
+  --subtle: 240 242 247;
+  --line: 227 230 238;
+  --ink: 16 19 38;
+  --muted: 94 101 124;
+  --brand: 79 70 229;
+  --brand-soft: 238 238 253;
+  --brand-strong: 55 48 163;
+  --on-brand: 255 255 255;
+  --accent: 245 158 11;
+  --success: 18 138 74;
+  --warning: 192 98 8;
+  --danger: 214 40 40;
+  --shadow: 16 24 40;
+  color-scheme: light;
+}
+.dark {
+  --bg: 10 11 19;
+  --surface: 18 20 32;
+  --subtle: 28 30 46;
+  --line: 42 45 66;
+  --ink: 238 240 248;
+  --muted: 158 164 186;
+  --brand: 129 140 248;
+  --brand-soft: 34 35 68;
+  --brand-strong: 165 180 252;
+  --on-brand: 12 13 36;
+  --accent: 251 191 36;
+  --success: 52 211 153;
+  --warning: 251 191 36;
+  --danger: 248 113 113;
+  --shadow: 0 0 0;
+  color-scheme: dark;
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-bg text-ink font-sans antialiased;
+  overflow-x: hidden;
+}
+* { @apply border-line; }
+:focus-visible { outline: 2px solid rgb(var(--brand)); outline-offset: 2px; border-radius: 6px; }
+::selection { background: rgb(var(--brand) / 0.25); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--line)); border-radius: 10px; border: 2px solid rgb(var(--bg)); }
+
+.skeleton { position: relative; overflow: hidden; @apply bg-subtle rounded-lg; }
+.skeleton::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(var(--surface) / .7), transparent);
+  animation: shimmer 1.3s infinite;
+}
+.input {
+  @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70 transition-colors;
+  @apply hover:border-muted/50 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20;
+}
+select.input {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+.brand-gradient { background: linear-gradient(135deg, rgb(79 70 229), rgb(124 58 237) 60%, rgb(219 39 119)); }
+.recharts-text { fill: rgb(var(--muted)); font-size: 12px; }
+.recharts-cartesian-grid line { stroke: rgb(var(--line)); }
+
+/* TipTap / ProseMirror structured Rich Text typography */
+.rich-text-content.ProseMirror { outline: none; }
+.rich-text-content h2 { @apply mt-4 mb-2 font-display text-lg font-bold text-ink first:mt-0; }
+.rich-text-content h3 { @apply mt-3 mb-1.5 font-display text-base font-bold text-ink first:mt-0; }
+.rich-text-content p { @apply my-2 text-sm leading-relaxed text-ink first:mt-0 last:mb-0; }
+.rich-text-content ul { @apply my-2 list-disc space-y-1 pl-5 text-sm text-ink; }
+.rich-text-content ol { @apply my-2 list-decimal space-y-1 pl-5 text-sm text-ink; }
+.rich-text-content li p { @apply my-0.5; }
+.rich-text-content blockquote { @apply my-3 border-l-4 border-brand/50 bg-subtle/60 px-3.5 py-2 italic text-sm text-muted rounded-r-lg; }
+.rich-text-content a { @apply text-brand underline decoration-brand/50 underline-offset-2 hover:text-brand-strong; }
+.rich-text-content strong { @apply font-semibold text-ink; }
+.rich-text-content[data-empty="true"] p:first-child::before {
+  content: attr(data-placeholder);
+  @apply pointer-events-none float-left h-0 text-muted/70;
+}
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

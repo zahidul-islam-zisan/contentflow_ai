@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+
+# Environment variables & secrets (NEVER commit real .env files)
+.env
+.env.*
+!.env.example
+*.local
+
+# Uploads & generated files
+uploads/
+**/uploads/
+**/src/generated/
+
+# Logs & coverage
+*.log
+npm-debug.log*
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
