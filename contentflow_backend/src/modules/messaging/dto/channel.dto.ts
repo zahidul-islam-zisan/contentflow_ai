@@ -425,6 +425,11 @@ export class MessagingChannelResponseDto {
   @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true })
   connectedAt!: Date | null;
 
+  @ApiPropertyOptional({
+    description: 'Meta Webhook Callback URL for verifying this channel',
+  })
+  webhookUrl?: string;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt!: Date;
 

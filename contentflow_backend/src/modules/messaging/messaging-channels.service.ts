@@ -3,11 +3,13 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { MessagingChannel, Prisma } from '../../generated/prisma/client.js';
 import { ConnectionStatus } from '../../generated/prisma/enums.js';
 import { EncryptionService } from '../../common/crypto/encryption.service.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { MetaMessagingService } from '../../integrations/meta/meta-messaging.service.js';
 import {
   ConnectMessagingChannelDto,
   ListMessagingChannelsDto,
@@ -101,7 +103,18 @@ export class MessagingChannelsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly encryptionService: EncryptionService,
+    @Optional() private readonly metaMessaging?: MetaMessagingService,
   ) {}
+
+  private withWebhookUrl(
+    channel: MessagingChannel,
+  ): MessagingChannelResponseDto {
+    const dto = toMessagingChannelResponse(channel);
+    if (this.metaMessaging) {
+      dto.webhookUrl = this.metaMessaging.getWebhookCallbackUrl(channel.channel);
+    }
+    return dto;
+  }
 
   private sealOptionalToken(
     token: string | null | undefined,
@@ -138,6 +151,44 @@ export class MessagingChannelsService {
       dto.tokenExpiresAt,
       'tokenExpiresAt',
     );
+    const liveVerification = Boolean(this.metaMessaging?.isLiveDeliveryEnabled());
+    let resolvedDisplayName = dto.displayName;
+    let resolvedPhoneNumber = dto.phoneNumber ?? null;
+
+    if (liveVerification && this.metaMessaging) {
+      const accessToken = dto.accessToken?.trim();
+      const verifyToken = dto.verifyToken?.trim();
+      if (!accessToken) {
+        throw new BadRequestException(
+          'Access token is required to verify live Meta credentials.',
+        );
+      }
+      if (!verifyToken) {
+        throw new BadRequestException(
+          'Webhook verify token is required for Meta webhook handshake verification.',
+        );
+      }
+      try {
+        const verified = await this.metaMessaging.verifyChannelCredentials({
+          platform: dto.channel,
+          externalAccountId: dto.externalAccountId,
+          accessToken,
+        });
+        if (!resolvedPhoneNumber && verified.displayPhoneNumber) {
+          resolvedPhoneNumber = verified.displayPhoneNumber;
+        }
+        if (!resolvedDisplayName && verified.verifiedName) {
+          resolvedDisplayName = verified.verifiedName;
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Meta credential verification failed.';
+        throw new BadRequestException(msg);
+      }
+    }
+
     const now = new Date();
 
     try {
@@ -145,14 +196,18 @@ export class MessagingChannelsService {
         data: {
           userId,
           channel: dto.channel,
-          status: ConnectionStatus.CONNECTED,
-          displayName: dto.displayName,
+          status: liveVerification
+            ? ConnectionStatus.DISCONNECTED
+            : ConnectionStatus.CONNECTED,
+          displayName: resolvedDisplayName,
           externalAccountId: dto.externalAccountId,
-          phoneNumber: dto.phoneNumber ?? null,
+          phoneNumber: resolvedPhoneNumber,
           encryptedAccessToken: this.sealOptionalToken(dto.accessToken) ?? null,
           encryptedVerifyToken: this.sealOptionalToken(dto.verifyToken) ?? null,
           tokenExpiresAt: tokenExpiresAt ?? null,
-          isAutomationEnabled: dto.isAutomationEnabled ?? false,
+          isAutomationEnabled: liveVerification
+            ? false
+            : (dto.isAutomationEnabled ?? false),
           ...(dto.replyMode ? { replyMode: dto.replyMode } : {}),
           welcomeMessage: dto.welcomeMessage ?? null,
           fallbackMessage: dto.fallbackMessage ?? null,
@@ -167,10 +222,10 @@ export class MessagingChannelsService {
           ...(dto.outOfScopePolicy
             ? { outOfScopePolicy: dto.outOfScopePolicy }
             : {}),
-          connectedAt: now,
+          connectedAt: liveVerification ? null : now,
         },
       });
-      return toMessagingChannelResponse(created);
+      return this.withWebhookUrl(created);
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new ConflictException(
@@ -193,7 +248,7 @@ export class MessagingChannelsService {
       },
       orderBy: [{ createdAt: 'desc' }],
     });
-    return channels.map(toMessagingChannelResponse);
+    return channels.map((c) => this.withWebhookUrl(c));
   }
 
   async findOne(
@@ -201,7 +256,7 @@ export class MessagingChannelsService {
     id: string,
   ): Promise<MessagingChannelResponseDto> {
     const channel = await this.findOwnedOrThrow(userId, id);
-    return toMessagingChannelResponse(channel);
+    return this.withWebhookUrl(channel);
   }
 
   async update(
@@ -279,7 +334,7 @@ export class MessagingChannelsService {
           : {}),
       },
     });
-    return toMessagingChannelResponse(updated);
+    return this.withWebhookUrl(updated);
   }
 
   async reconnect(
@@ -295,11 +350,63 @@ export class MessagingChannelsService {
     const sealedAccess = this.sealOptionalToken(dto.accessToken);
     const sealedVerify = this.sealOptionalToken(dto.verifyToken);
 
+    const liveVerification = Boolean(this.metaMessaging?.isLiveDeliveryEnabled());
+    if (liveVerification && this.metaMessaging) {
+      let effectiveAccess = dto.accessToken?.trim() || '';
+      if (!effectiveAccess && existing.encryptedAccessToken) {
+        try {
+          effectiveAccess = this.encryptionService.decrypt(
+            existing.encryptedAccessToken,
+          );
+        } catch {
+          effectiveAccess = '';
+        }
+      }
+      let effectiveVerify = dto.verifyToken?.trim() || '';
+      if (!effectiveVerify && existing.encryptedVerifyToken) {
+        try {
+          effectiveVerify = this.encryptionService.decrypt(
+            existing.encryptedVerifyToken,
+          );
+        } catch {
+          effectiveVerify = '';
+        }
+      }
+
+      if (!effectiveAccess) {
+        throw new BadRequestException(
+          'Access token is required to verify live Meta credentials.',
+        );
+      }
+      if (!effectiveVerify) {
+        throw new BadRequestException(
+          'Webhook verify token is required for Meta webhook handshake verification.',
+        );
+      }
+
+      try {
+        await this.metaMessaging.verifyChannelCredentials({
+          platform: existing.channel,
+          externalAccountId: existing.externalAccountId,
+          accessToken: effectiveAccess,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Meta credential verification failed.';
+        throw new BadRequestException(msg);
+      }
+    }
+
     const updated = await this.prisma.messagingChannel.update({
       where: { id: existing.id },
       data: {
-        status: ConnectionStatus.CONNECTED,
-        connectedAt: new Date(),
+        status: liveVerification
+          ? ConnectionStatus.DISCONNECTED
+          : ConnectionStatus.CONNECTED,
+        connectedAt: liveVerification ? null : new Date(),
+        ...(liveVerification ? { isAutomationEnabled: false } : {}),
         ...(sealedAccess !== undefined
           ? { encryptedAccessToken: sealedAccess }
           : {}),
@@ -309,7 +416,7 @@ export class MessagingChannelsService {
         ...(tokenExpiresAt !== undefined ? { tokenExpiresAt } : {}),
       },
     });
-    return toMessagingChannelResponse(updated);
+    return this.withWebhookUrl(updated);
   }
 
   async disconnect(
@@ -324,7 +431,7 @@ export class MessagingChannelsService {
         isAutomationEnabled: false,
       },
     });
-    return toMessagingChannelResponse(updated);
+    return this.withWebhookUrl(updated);
   }
 
   async remove(userId: string, id: string): Promise<void> {

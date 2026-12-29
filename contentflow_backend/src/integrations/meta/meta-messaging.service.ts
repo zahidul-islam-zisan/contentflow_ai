@@ -115,6 +115,8 @@ export class MetaMessagingService {
   private readonly liveDeliveryEnabled: boolean;
   private readonly graphVersion: string;
   private readonly appSecret: string | null;
+  private readonly backendPublicOrigin: string;
+  private readonly apiPrefix: string;
 
   constructor(private readonly configService: ConfigService<AppConfig, true>) {
     const integrations = this.configService.get('integrations', {
@@ -123,6 +125,77 @@ export class MetaMessagingService {
     this.liveDeliveryEnabled = Boolean(integrations?.metaLiveDeliveryEnabled);
     this.graphVersion = integrations?.metaGraphApiVersion || 'v21.0';
     this.appSecret = integrations?.metaAppSecret || null;
+    this.apiPrefix =
+      (this.configService.get('apiPrefix', { infer: true }) || 'api/v1').replace(
+        /^\/+|\/+$/g,
+        '',
+      );
+    const rawPublic = (integrations?.backendPublicUrl || '').trim();
+    try {
+      this.backendPublicOrigin = rawPublic
+        ? new URL(rawPublic).origin
+        : 'http://localhost:3000';
+    } catch {
+      this.backendPublicOrigin =
+        rawPublic.replace(/\/+$/, '') || 'http://localhost:3000';
+    }
+  }
+
+  getWebhookCallbackUrl(platform: MessagingPlatform): string {
+    return `${this.backendPublicOrigin}/${this.apiPrefix}/webhooks/meta/${platform.toLowerCase()}`;
+  }
+
+  async verifyChannelCredentials(input: {
+    platform: MessagingPlatform;
+    externalAccountId: string;
+    accessToken: string;
+  }): Promise<{
+    verifiedId: string;
+    verifiedName: string | null;
+    displayPhoneNumber: string | null;
+  }> {
+    const fields =
+      input.platform === MessagingPlatform.WHATSAPP
+        ? 'id,display_phone_number,verified_name'
+        : 'id,name';
+    const url = `https://graph.facebook.com/${this.graphVersion}/${encodeURIComponent(input.externalAccountId)}?fields=${encodeURIComponent(fields)}`;
+
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${input.accessToken}`,
+        },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      const data = (await res.json().catch(() => null)) as {
+        id?: string;
+        name?: string;
+        verified_name?: string;
+        display_phone_number?: string;
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok || !data?.id) {
+        const reason =
+          data?.error?.message ||
+          `Meta Graph API rejected ${input.platform} credentials (HTTP ${res.status}).`;
+        throw new Error(reason);
+      }
+
+      return {
+        verifiedId: data.id,
+        verifiedName: data.verified_name ?? data.name ?? null,
+        displayPhoneNumber: data.display_phone_number ?? null,
+      };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Meta credential verification failed.';
+      throw new Error(redactToken(msg, input.accessToken));
+    }
   }
 
   isLiveDeliveryEnabled(): boolean {

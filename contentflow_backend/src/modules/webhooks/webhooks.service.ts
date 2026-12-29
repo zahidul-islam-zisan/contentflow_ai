@@ -300,10 +300,9 @@ export class WebhooksService {
     const candidates = await this.prisma.messagingChannel.findMany({
       where: {
         channel: platform,
-        status: { not: ConnectionStatus.DISCONNECTED },
         encryptedVerifyToken: { not: null },
       },
-      select: { encryptedVerifyToken: true },
+      select: { id: true, status: true, encryptedVerifyToken: true },
     });
 
     for (const ch of candidates) {
@@ -313,6 +312,15 @@ export class WebhooksService {
           ch.encryptedVerifyToken,
         );
         if (constantTimeEquals(plainToken, verifyToken)) {
+          if (ch.id && ch.status !== ConnectionStatus.CONNECTED) {
+            await this.prisma.messagingChannel.update({
+              where: { id: ch.id },
+              data: {
+                status: ConnectionStatus.CONNECTED,
+                connectedAt: new Date(),
+              },
+            });
+          }
           return challenge;
         }
       } catch {

@@ -128,4 +128,94 @@ describe('MessagingModule services', () => {
       }),
     ).rejects.toThrow(NotFoundException);
   });
+
+  it('verifies live Meta credentials on connect and holds channel DISCONNECTED until webhook handshake', async () => {
+    const now = new Date();
+    const createMock = vi.fn().mockResolvedValue({
+      id: 'ch-live-1',
+      userId: 'user-1',
+      channel: MessagingPlatform.WHATSAPP,
+      status: ConnectionStatus.DISCONNECTED,
+      isAutomationEnabled: false,
+      replyMode: AiReplyMode.MANUAL,
+      displayName: 'ContentFlow WA',
+      phoneNumber: '+1 555-0100',
+      externalAccountId: 'phone_1',
+      encryptedAccessToken: 'v1:enc:tok',
+      encryptedVerifyToken: 'v1:enc:ver',
+      tokenExpiresAt: null,
+      welcomeMessage: null,
+      fallbackMessage: null,
+      handoverEnabled: true,
+      handoverKeywords: [],
+      confidenceThreshold: 0.75,
+      businessHoursEnabled: false,
+      businessHoursTimezone: 'Asia/Dhaka',
+      businessHoursStart: null,
+      businessHoursEnd: null,
+      outOfHoursMessage: null,
+      outOfScopePolicy: 'FALLBACK',
+      receivedCount: 0,
+      aiRepliesCount: 0,
+      humanRepliesCount: 0,
+      connectedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const prisma = {
+      messagingChannel: { create: createMock },
+    } as unknown as PrismaService;
+    const encryption = {
+      encrypt: vi.fn((v: string) => `v1:enc:${v}`),
+    } as unknown as EncryptionService;
+    const metaMessaging = {
+      isLiveDeliveryEnabled: vi.fn().mockReturnValue(true),
+      getWebhookCallbackUrl: vi
+        .fn()
+        .mockReturnValue(
+          'https://contentflow-backend-o5c9.onrender.com/api/v1/webhooks/meta/whatsapp',
+        ),
+      verifyChannelCredentials: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Invalid OAuth access token'))
+        .mockResolvedValueOnce({
+          verifiedId: 'phone_1',
+          verifiedName: 'ContentFlow WA',
+          displayPhoneNumber: '+1 555-0100',
+        }),
+    } as any;
+
+    const service = new MessagingChannelsService(
+      prisma,
+      encryption,
+      metaMessaging,
+    );
+
+    // Invalid Meta credentials -> rejected & NOT saved
+    await expect(
+      service.connect('user-1', {
+        channel: MessagingPlatform.WHATSAPP,
+        displayName: 'ContentFlow WA',
+        externalAccountId: 'phone_1',
+        accessToken: 'bad_token',
+        verifyToken: 'my_verify',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(createMock).not.toHaveBeenCalled();
+
+    // Valid Meta credentials -> saved DISCONNECTED (pending webhook handshake)
+    const res = await service.connect('user-1', {
+      channel: MessagingPlatform.WHATSAPP,
+      displayName: 'ContentFlow WA',
+      externalAccountId: 'phone_1',
+      accessToken: 'good_token',
+      verifyToken: 'my_verify',
+    });
+    expect(res.status).toBe(ConnectionStatus.DISCONNECTED);
+    expect(res.connectedAt).toBeNull();
+    expect(res.webhookUrl).toBe(
+      'https://contentflow-backend-o5c9.onrender.com/api/v1/webhooks/meta/whatsapp',
+    );
+  });
 });

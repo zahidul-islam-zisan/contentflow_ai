@@ -181,8 +181,21 @@ export interface MessagingChannelDto {
   aiRepliesCount: number
   humanRepliesCount: number
   connectedAt: string | null
+  webhookUrl?: string
   createdAt: string
   updatedAt: string
+}
+
+export function isPendingWebhookVerification(
+  ch: MessagingChannelDto | null | undefined,
+): boolean {
+  return Boolean(
+    ch &&
+      ch.status === 'DISCONNECTED' &&
+      ch.hasAccessToken &&
+      ch.hasVerifyToken &&
+      !ch.connectedAt,
+  )
 }
 
 export interface ConnectMessagingChannelPayload {

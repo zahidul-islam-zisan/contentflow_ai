@@ -106,4 +106,43 @@ describe('MetaMessagingService', () => {
     });
     expect(res.externalMessageId).toBe('wamid.out.1');
   });
+
+  it('verifies WhatsApp and Messenger credentials via Meta Graph API and redacts tokens on error', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'phone_1',
+            verified_name: 'ContentFlow Desk',
+            display_phone_number: '+1 555-0100',
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { message: 'Invalid OAuth access token secret-bad-tok' },
+          }),
+          { status: 400 },
+        ),
+      );
+
+    const svc = makeService(null);
+    const verified = await svc.verifyChannelCredentials({
+      platform: MessagingPlatform.WHATSAPP,
+      externalAccountId: 'phone_1',
+      accessToken: 'good-wa-tok',
+    });
+    expect(verified.verifiedId).toBe('phone_1');
+    expect(verified.displayPhoneNumber).toBe('+1 555-0100');
+
+    await expect(
+      svc.verifyChannelCredentials({
+        platform: MessagingPlatform.MESSENGER,
+        externalAccountId: 'bad_page',
+        accessToken: 'secret-bad-tok',
+      }),
+    ).rejects.toThrow('[REDACTED]');
+  });
 });

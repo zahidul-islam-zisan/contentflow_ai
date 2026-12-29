@@ -14,12 +14,18 @@ import type { PrismaService } from '../../database/prisma.service.js';
 import { WebhooksService } from './webhooks.service.js';
 
 describe('WebhooksService', () => {
-  it('verifies Meta challenge using timing-safe comparison against encrypted verify tokens', async () => {
+  it('verifies Meta challenge using timing-safe comparison and auto-promotes pending channels to CONNECTED', async () => {
+    const updateMock = vi.fn().mockResolvedValue({});
     const prisma = {
       messagingChannel: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([{ encryptedVerifyToken: 'v1:sealed:verify' }]),
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'ch-pending-1',
+            status: 'DISCONNECTED',
+            encryptedVerifyToken: 'v1:sealed:verify',
+          },
+        ]),
+        update: updateMock,
       },
     } as unknown as PrismaService;
     const encryption = {
@@ -36,6 +42,12 @@ describe('WebhooksService', () => {
         '987654321',
       ),
     ).resolves.toBe('987654321');
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'ch-pending-1' },
+        data: expect.objectContaining({ status: 'CONNECTED' }),
+      }),
+    );
 
     await expect(
       service.verifyMetaChallenge(

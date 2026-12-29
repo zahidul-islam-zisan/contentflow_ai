@@ -33,6 +33,7 @@ import { messagingService } from '@/services/messaging.service'
 import {
   AUTOMATION_LOG_STATUS_META,
   AUTOMATION_UPDATED_EVENT,
+  isPendingWebhookVerification,
   type AutomationOverviewDto,
   type MessagingPlatform,
 } from '@/features/automation/types'
@@ -213,6 +214,10 @@ function LiveAutomationOverview() {
                       <Badge className="bg-success/10 text-success">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Connected
+                      </Badge>
+                    ) : isPendingWebhookVerification(ch) ? (
+                      <Badge className="bg-accent/15 text-warning">
+                        Pending Webhook
                       </Badge>
                     ) : ch?.status === 'EXPIRED' ? (
                       <Badge className="bg-danger/10 text-danger">

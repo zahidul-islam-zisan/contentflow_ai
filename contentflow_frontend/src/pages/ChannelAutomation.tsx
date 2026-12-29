@@ -40,6 +40,7 @@ import { useApp } from '@/store/AppContext'
 import { isMockMode } from '@/services/api-client'
 import { messagingService } from '@/services/messaging.service'
 import {
+  isPendingWebhookVerification,
   notifyAutomationUpdated,
   type AiReplyMode,
   type MessagingChannelDto,
@@ -115,7 +116,9 @@ function LiveInner({ channel }: { channel: Channel }) {
   const [saving, setSaving] = useState(false)
   const [pendingCount, setPendingCount] = useState(0)
 
-  const [connectModal, setConnectModal] = useState<null | 'connect' | 'reconnect'>(null)
+  const [connectModal, setConnectModal] = useState<
+    null | 'connect' | 'reconnect' | 'webhook'
+  >(null)
   const [disc, setDisc] = useState(false)
   const [delConfirm, setDelConfirm] = useState(false)
   const [manage, setManage] = useState(false)
@@ -155,6 +158,7 @@ function LiveInner({ channel }: { channel: Channel }) {
   }, [load])
 
   const connected = record?.status === 'CONNECTED'
+  const pendingWebhook = isPendingWebhookVerification(record)
   const dirty =
     record && draft
       ? JSON.stringify(dtoToDraft(record)) !== JSON.stringify(draft)
@@ -332,6 +336,34 @@ function LiveInner({ channel }: { channel: Channel }) {
         </div>
       )}
 
+      {pendingWebhook && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-accent/15 p-4 text-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+            <div>
+              <p className="font-semibold text-ink">
+                Pending Meta Webhook Handshake
+              </p>
+              <p className="mt-0.5 text-xs text-muted">
+                Your Meta access token and ID are verified, but this channel will{' '}
+                <strong className="text-ink">not</strong> show Connected until
+                Meta completes the webhook verification handshake.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => setConnectModal('webhook')}
+          >
+            Complete Webhook Setup
+          </Button>
+        </div>
+      )}
+
       {record?.status === 'EXPIRED' && (
         <div
           role="alert"
@@ -369,6 +401,11 @@ function LiveInner({ channel }: { channel: Channel }) {
                   <Badge className="bg-success/10 text-success">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Connected
+                  </Badge>
+                ) : pendingWebhook ? (
+                  <Badge className="bg-accent/15 text-warning">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Pending Webhook Verification
                   </Badge>
                 ) : record?.status === 'EXPIRED' ? (
                   <Badge className="bg-danger/10 text-danger">
@@ -443,8 +480,21 @@ function LiveInner({ channel }: { channel: Channel }) {
             )}
             {record && (
               <>
+                {pendingWebhook && (
+                  <Button
+                    variant="primary"
+                    icon={ShieldCheck}
+                    onClick={() => setConnectModal('webhook')}
+                  >
+                    Complete Webhook
+                  </Button>
+                )}
                 <Button
-                  variant={record.status !== 'CONNECTED' ? 'primary' : 'secondary'}
+                  variant={
+                    !pendingWebhook && record.status !== 'CONNECTED'
+                      ? 'primary'
+                      : 'secondary'
+                  }
                   icon={RefreshCw}
                   onClick={() => setConnectModal('reconnect')}
                 >
@@ -813,6 +863,7 @@ function LiveInner({ channel }: { channel: Channel }) {
         channel={channel}
         open={!!connectModal}
         reconnect={connectModal === 'reconnect'}
+        initialStep={connectModal === 'webhook' ? 'webhook' : 'credentials'}
         existingChannel={record}
         onClose={() => setConnectModal(null)}
         onConnected={(saved) => {
@@ -820,9 +871,14 @@ function LiveInner({ channel }: { channel: Channel }) {
           setDraft(dtoToDraft(saved))
           setConnectModal(null)
           notifyAutomationUpdated()
-          toast(
-            `${meta.label} ${connectModal === 'reconnect' ? 'reconnected' : 'connected'}.`,
-          )
+          if (saved.status === 'CONNECTED') {
+            toast(`${meta.label} webhook verified & connected.`)
+          } else {
+            toast(
+              `${meta.label} credentials verified — complete the Meta webhook handshake to activate.`,
+              'info',
+            )
+          }
         }}
       />
 
