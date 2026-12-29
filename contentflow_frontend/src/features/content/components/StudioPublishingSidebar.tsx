@@ -7,11 +7,9 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   ExternalLink,
   Eye,
   Globe,
-  MessageSquare,
   RefreshCw,
   Save,
   Send,
@@ -26,7 +24,6 @@ import {
   Select,
   Skeleton,
 } from '@/components/ui/primitives'
-import type { MessagingChannelDto } from '@/features/automation/types'
 import {
   PUBLISHING_UPDATED_EVENT,
   notifyPublishingUpdated,
@@ -35,14 +32,13 @@ import {
   type SocialAccountRecord,
   type WebsiteIntegrationRecord,
 } from '@/features/publishing/types'
-import { messagingService } from '@/services/messaging.service'
 import { publishingService } from '@/services/publishing.service'
 import { socialAccountsService } from '@/services/social-accounts.service'
 import { websiteIntegrationsService } from '@/services/website-integrations.service'
 import { cn, fmtDateTime } from '@/lib/utils'
 import { getApiErrorMessage } from '../hooks/useContentList'
 import { CONTENT_PLATFORM_META } from '../lib/content-meta'
-import { isRichTextEmpty, richTextToPlainText } from '../lib/rich-text'
+import { isRichTextEmpty } from '../lib/rich-text'
 import {
   getDefaultDhakaSchedule,
   TIMEZONE_OPTIONS,
@@ -60,7 +56,6 @@ import type { StudioPreviewTab } from './StudioPreviewModal'
 export interface PublishingIntegrationsSnapshot {
   socialAccounts: SocialAccountRecord[]
   websites: WebsiteIntegrationRecord[]
-  whatsappChannel: MessagingChannelDto | null
 }
 
 interface StudioPublishingSidebarProps {
@@ -127,7 +122,6 @@ export function StudioPublishingSidebar({
   const [loadError, setLoadError] = useState('')
   const [socialAccounts, setSocialAccounts] = useState<SocialAccountRecord[]>([])
   const [websites, setWebsites] = useState<WebsiteIntegrationRecord[]>([])
-  const [whatsappChannels, setWhatsappChannels] = useState<MessagingChannelDto[]>([])
   const [jobs, setJobs] = useState<PublishingJobRecord[]>([])
   const [refreshing, setRefreshing] = useState(false)
 
@@ -149,15 +143,13 @@ export function StudioPublishingSidebar({
     else setLoading(true)
     setLoadError('')
     try {
-      const [socialRes, siteRes, waRes] = await Promise.allSettled([
+      const [socialRes, siteRes] = await Promise.allSettled([
         socialAccountsService.list(),
         websiteIntegrationsService.list(),
-        messagingService.listChannels({ channel: 'WHATSAPP' }),
       ])
 
       const socialRows = socialRes.status === 'fulfilled' ? socialRes.value : []
       const siteRows = siteRes.status === 'fulfilled' ? siteRes.value : []
-      const waRows = waRes.status === 'fulfilled' ? waRes.value : []
 
       if (socialRes.status === 'rejected' && siteRes.status === 'rejected') {
         setLoadError('Could not load connected publishing accounts.')
@@ -165,14 +157,10 @@ export function StudioPublishingSidebar({
 
       setSocialAccounts(socialRows)
       setWebsites(siteRows)
-      setWhatsappChannels(waRows)
 
-      const connectedWa =
-        waRows.find((c) => c.status === 'CONNECTED') ?? waRows[0] ?? null
       onIntegrationsLoaded?.({
         socialAccounts: socialRows,
         websites: siteRows,
-        whatsappChannel: connectedWa,
       })
     } catch (err) {
       setLoadError(getApiErrorMessage(err, 'Failed to load integrations.'))
@@ -243,14 +231,6 @@ export function StudioPublishingSidebar({
       },
     }
   }, [socialAccounts, websites])
-
-  const connectedWhatsApp = useMemo(
-    () =>
-      whatsappChannels.find((c) => c.status === 'CONNECTED') ??
-      whatsappChannels[0] ??
-      null,
-    [whatsappChannels],
-  )
 
   const selectedPublishPlatforms = useMemo(
     () =>
@@ -499,34 +479,6 @@ export function StudioPublishingSidebar({
     }
   }
 
-  const handleCopyWhatsAppDraft = async () => {
-    const waVariant = content?.variants.find(
-      (v) => v.platform === 'WHATSAPP' && v.status !== 'ARCHIVED',
-    )
-    const draftText = waVariant
-      ? [
-          waVariant.title ? `*${waVariant.title}*` : '',
-          waVariant.caption ?? '',
-          richTextToPlainText(waVariant.body),
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-      : [title.trim() ? `*${title.trim()}*` : '', richTextToPlainText(body)]
-          .filter(Boolean)
-          .join('\n\n')
-
-    if (!draftText) {
-      onToast('Add content first to copy a WhatsApp message draft.', 'info')
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(draftText)
-      onToast('WhatsApp alert draft copied.')
-    } catch {
-      onToast('Could not copy to clipboard.', 'error')
-    }
-  }
-
   const schedulePreviewIso = zonedDateTimeToIso(schedDate, schedTime, schedTz)
 
   return (
@@ -694,65 +646,6 @@ export function StudioPublishingSidebar({
                   </div>
                 )
               })}
-
-              {/* Distinct WhatsApp Business Card */}
-              <div className="rounded-xl border border-dashed border-line bg-subtle/40 p-3 text-xs">
-                <div className="flex items-start gap-2.5">
-                  <ContentPlatformIcon platform="WHATSAPP" size={26} />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold text-ink">
-                        WhatsApp Business
-                      </span>
-                      <Badge
-                        className={
-                          connectedWhatsApp?.status === 'CONNECTED'
-                            ? 'bg-success/10 text-[10px] text-success'
-                            : 'bg-subtle text-[10px] text-muted'
-                        }
-                      >
-                        {connectedWhatsApp?.status === 'CONNECTED'
-                          ? 'Connected'
-                          : 'Not Connected'}
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] leading-snug text-muted">
-                      Uses message & approved template delivery — separate from social feed posts.
-                    </p>
-                    {connectedWhatsApp?.status === 'CONNECTED' && (
-                      <p className="truncate text-[11px] font-medium text-ink">
-                        {connectedWhatsApp.displayName}
-                        {connectedWhatsApp.phoneNumber
-                          ? ` · ${connectedWhatsApp.phoneNumber}`
-                          : ''}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyWhatsAppDraft()}
-                        className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
-                      >
-                        <Copy className="h-3 w-3" />
-                        Copy Alert Draft
-                      </button>
-                      <Link
-                        to={
-                          connectedWhatsApp?.status === 'CONNECTED'
-                            ? '/inbox'
-                            : '/automation/whatsapp'
-                        }
-                        className="inline-flex items-center gap-1 font-semibold text-muted hover:text-ink"
-                      >
-                        <MessageSquare className="h-3 w-3" />
-                        {connectedWhatsApp?.status === 'CONNECTED'
-                          ? 'Open Inbox'
-                          : 'Setup Channel'}
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </div>
             </div>
           )}
         </div>

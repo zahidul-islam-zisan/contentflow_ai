@@ -165,7 +165,7 @@ function LiveConnectChannelModal({
       description={
         isReconnect
           ? 'Rotate optional tokens or re-activate this channel connection.'
-          : 'Register your channel in ContentFlow AI. Tokens are encrypted with AES-256-GCM on the server and are optional for local testing.'
+          : 'Register your channel in ContentFlow Automation. Tokens are encrypted with AES-256-GCM on the server and are optional for local testing.'
       }
       footer={
         <>
@@ -445,7 +445,7 @@ function MockConnectChannelModal({
             {channel === 'whatsapp'
               ? 'WhatsApp Business Account'
               : 'Facebook Page'}{' '}
-            to ContentFlow AI.
+            to ContentFlow Automation.
           </p>
           <p className="max-w-sm text-xs text-muted">
             In production this opens Meta’s secure popup. ContentFlow never sees
@@ -479,7 +479,7 @@ function MockConnectChannelModal({
         </div>
       ) : (
         <div className="space-y-3">
-          <p className="text-sm">ContentFlow AI is requesting permission to:</p>
+          <p className="text-sm">ContentFlow Automation is requesting permission to:</p>
           <ul className="space-y-2">
             {perms[channel].map((p) => (
               <li key={p} className="flex items-center gap-2 text-sm">

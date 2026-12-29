@@ -5,9 +5,14 @@ import {
   ConnectionStatus,
   SocialAccountPlatform,
 } from '../../generated/prisma/enums.js';
+import type { ConfigService } from '@nestjs/config';
+import type { AppConfig } from '../../config/configuration.js';
 import type { EncryptionService } from '../../common/crypto/encryption.service.js';
 import type { PrismaService } from '../../database/prisma.service.js';
-import { SocialAccountsService } from './social-accounts.service.js';
+import {
+  resolvePublicOrigin,
+  SocialAccountsService,
+} from './social-accounts.service.js';
 
 describe('SocialAccountsService (unit, mocked Prisma)', () => {
   let service: SocialAccountsService;
@@ -20,6 +25,8 @@ describe('SocialAccountsService (unit, mocked Prisma)', () => {
       findMany: vi.fn(),
       findFirst: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
+      upsert: vi.fn(),
       deleteMany: vi.fn(),
     },
   } as unknown as PrismaService;
@@ -137,5 +144,146 @@ describe('SocialAccountsService (unit, mocked Prisma)', () => {
     expect(disconnected.status).toBe(ConnectionStatus.DISCONNECTED);
     expect(disconnected.hasAccessToken).toBe(false);
     expect(disconnected.hasRefreshToken).toBe(false);
+  });
+
+  it('normalizes BACKEND_PUBLIC_URL to origin when generating Meta and LinkedIn OAuth URLs', () => {
+    const mockConfig = {
+      get: vi.fn((key: string) => {
+        if (key === 'apiPrefix') return 'api/v1';
+        if (key === 'jwt') return { accessSecret: 'test-secret-key-1234567890' };
+        if (key === 'integrations') {
+          return {
+            backendPublicUrl:
+              'http://localhost:3000/api/v1/social-accounts/oauth/meta/callback',
+            metaAppId: 'meta-app-123',
+            metaGraphApiVersion: 'v21.0',
+            linkedinClientId: 'li-client-123',
+          };
+        }
+        return undefined;
+      }),
+    } as unknown as ConfigService<AppConfig, true>;
+
+    const svc = new SocialAccountsService(mockPrisma, mockEncryption, mockConfig);
+    expect(
+      resolvePublicOrigin(
+        'http://localhost:3000/api/v1/social-accounts/oauth/meta/callback',
+      ),
+    ).toBe('http://localhost:3000');
+
+    const meta = svc.getOAuthAuthorizeUrl(userId, 'meta', 'instagram');
+    expect(meta.redirectUri).toBe(
+      'http://localhost:3000/api/v1/social-accounts/oauth/meta/callback',
+    );
+    expect(meta.authorizeUrl).toContain('client_id=meta-app-123');
+
+    const linkedin = svc.getOAuthAuthorizeUrl(userId, 'linkedin');
+    expect(linkedin.redirectUri).toBe(
+      'http://localhost:3000/api/v1/social-accounts/oauth/linkedin/callback',
+    );
+    expect(linkedin.authorizeUrl).toContain('client_id=li-client-123');
+  });
+
+  it('strips tokens from Meta OAuth session, enforces ownership, and switches active Page + Instagram account', async () => {
+    const otherUserId = '00000000-0000-0000-0000-000000000099';
+    const sessionId = 'meta-sess-1';
+    (service as any).pendingMetaSessions.set(sessionId, {
+      id: sessionId,
+      userId,
+      target: 'facebook',
+      expiresAtMs: Date.now() + 60_000,
+      pages: [
+        {
+          id: 'page_1',
+          name: 'First News Page',
+          pageAccessToken: 'secret-page-token-1',
+          avatarUrl: null,
+          followersCount: 1000,
+          instagramBusinessAccount: null,
+        },
+        {
+          id: 'page_2',
+          name: 'Second News Page',
+          pageAccessToken: 'secret-page-token-2',
+          avatarUrl: 'https://example.com/p2.png',
+          followersCount: 5400,
+          instagramBusinessAccount: {
+            id: 'ig_2',
+            username: 'secondnews',
+            name: 'Second News IG',
+            profilePictureUrl: 'https://example.com/ig2.png',
+            followersCount: 3200,
+          },
+        },
+      ],
+    });
+
+    // Cross-user access denied
+    expect(() => service.getMetaOAuthSession(otherUserId, sessionId)).toThrow(
+      NotFoundException,
+    );
+
+    // Owner gets clean options without tokens
+    const session = service.getMetaOAuthSession(userId, sessionId);
+    expect(session.pages).toHaveLength(2);
+    expect('pageAccessToken' in session.pages[1]).toBe(false);
+
+    (mockPrisma.socialAccount.updateMany as any).mockResolvedValue({ count: 1 });
+    (mockPrisma.socialAccount.upsert as any)
+      .mockResolvedValueOnce({
+        id: 'fb-row-2',
+        userId,
+        platform: SocialAccountPlatform.FACEBOOK,
+        externalAccountId: 'page_2',
+        displayName: 'Second News Page',
+        handle: null,
+        avatarUrl: 'https://example.com/p2.png',
+        followersCount: 5400,
+        status: ConnectionStatus.CONNECTED,
+        encryptedAccessToken: 'v1:iv:tag:secret-page-token-2',
+        encryptedRefreshToken: null,
+        tokenExpiresAt: null,
+        scopes: [],
+        connectedAt: new Date(),
+        lastSyncedAt: new Date(),
+        lastError: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .mockResolvedValueOnce({
+        id: 'ig-row-2',
+        userId,
+        platform: SocialAccountPlatform.INSTAGRAM,
+        externalAccountId: 'ig_2',
+        displayName: 'Second News IG',
+        handle: '@secondnews',
+        avatarUrl: 'https://example.com/ig2.png',
+        followersCount: 3200,
+        status: ConnectionStatus.CONNECTED,
+        encryptedAccessToken: 'v1:iv:tag:secret-page-token-2',
+        encryptedRefreshToken: null,
+        tokenExpiresAt: null,
+        scopes: [],
+        connectedAt: new Date(),
+        lastSyncedAt: new Date(),
+        lastError: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+    const connected = await service.completeMetaOAuthSelection(userId, {
+      sessionId,
+      facebookPageId: 'page_2',
+      instagramAccountId: 'ig_2',
+    });
+
+    expect(connected).toHaveLength(2);
+    expect(connected[0].externalAccountId).toBe('page_2');
+    expect(connected[1].externalAccountId).toBe('ig_2');
+    expect(connected[1].handle).toBe('@secondnews');
+    expect(mockPrisma.socialAccount.updateMany).toHaveBeenCalledTimes(2);
+    expect(() => service.getMetaOAuthSession(userId, sessionId)).toThrow(
+      NotFoundException,
+    );
   });
 });

@@ -26,7 +26,7 @@ import {
   aiStudioService,
   STUDIO_TONE_OPTIONS,
 } from '@/services/ai-studio.service'
-import { CONTENT_PLATFORM_LIST, CONTENT_PLATFORM_META } from '../lib/content-meta'
+import { CONTENT_PLATFORM_META } from '../lib/content-meta'
 import { isRichTextEmpty, richTextToPlainText } from '../lib/rich-text'
 import { getApiErrorMessage } from '../hooks/useContentList'
 import type {
@@ -599,7 +599,7 @@ export function StudioAiSidebar({
               Target Platforms
             </span>
             <div className="flex flex-wrap gap-1">
-              {CONTENT_PLATFORM_LIST.map((p) => {
+              {(['FACEBOOK', 'INSTAGRAM', 'LINKEDIN', 'WEBSITE'] as ContentPlatform[]).map((p) => {
                 const selected = selectedPlatforms.includes(p)
                 return (
                   <button

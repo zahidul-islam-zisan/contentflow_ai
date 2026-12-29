@@ -5,7 +5,6 @@ import type { AppConfig } from '../../config/configuration.js';
 import { richTextToPlainText } from './rich-text-html.util.js';
 
 const REQUEST_TIMEOUT_MS = 20_000;
-const LINKEDIN_API_VERSION = '202501';
 
 export interface SocialPublishResult {
   externalPostId: string;
@@ -236,41 +235,42 @@ export class SocialPublisherService {
       ? externalAccountId
       : `urn:li:person:${externalAccountId}`;
 
-    const res = await fetch('https://api.linkedin.com/rest/posts', {
+    const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
         'X-Restli-Protocol-Version': '2.0.0',
-        'LinkedIn-Version': LINKEDIN_API_VERSION,
       },
       body: JSON.stringify({
         author,
-        commentary,
-        visibility: 'PUBLIC',
-        distribution: {
-          feedDistribution: 'MAIN_FEED',
-          targetEntities: [],
-          thirdPartyDistributionChannels: [],
-        },
         lifecycleState: 'PUBLISHED',
-        isReshareDisabledByAuthor: false,
+        specificContent: {
+          'com.linkedin.ugc.ShareContent': {
+            shareCommentary: { text: commentary },
+            shareMediaCategory: 'NONE',
+          },
+        },
+        visibility: {
+          'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
+        },
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
+    const bodyData = (await res.json().catch(() => null)) as {
+      id?: string;
+      message?: string;
+    } | null;
+
     if (!res.ok) {
-      const errBody = (await res.json().catch(() => null)) as {
-        message?: string;
-      } | null;
       throw new Error(
-        errBody?.message || `LinkedIn publish failed (HTTP ${res.status}).`,
+        bodyData?.message || `LinkedIn publish failed (HTTP ${res.status}).`,
       );
     }
 
     const postId =
-      res.headers.get('x-restli-id') ||
-      `li_${Date.now()}`;
+      res.headers.get('x-restli-id') || bodyData?.id || `li_${Date.now()}`;
     return {
       externalPostId: postId,
       externalPostUrl: `https://www.linkedin.com/feed/update/${encodeURIComponent(postId)}`,

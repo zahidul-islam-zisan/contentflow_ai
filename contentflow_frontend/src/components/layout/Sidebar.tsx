@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { ChevronsLeft, ChevronsRight, LogOut, Settings, X, Zap } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, LogOut, Settings, X } from 'lucide-react'
 import { navGroups } from './nav'
 import { Avatar, Tooltip } from '@/components/ui/primitives'
 import { Dropdown } from '@/components/ui/overlays'
@@ -14,8 +14,21 @@ import { cn } from '@/lib/utils'
 export function Logo({ collapsed }: { collapsed?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="brand-gradient flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-card"><Zap className="h-5 w-5" fill="currentColor" /></span>
-      {!collapsed && <span className="font-display text-[17px] font-extrabold tracking-tight">ContentFlow <span className="text-brand">AI</span></span>}
+      <img
+        src="/logo.png"
+        alt="ContentFlow Automation"
+        className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-line/60 shadow-card"
+      />
+      {!collapsed && (
+        <div className="min-w-0 leading-none">
+          <span className="block truncate font-display text-[15px] font-extrabold leading-tight tracking-tight text-ink">
+            ContentFlow
+          </span>
+          <span className="block truncate text-[11px] font-bold tracking-wide text-brand">
+            Automation
+          </span>
+        </div>
+      )}
     </div>
   )
 }

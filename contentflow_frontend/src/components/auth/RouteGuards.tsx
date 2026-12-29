@@ -30,7 +30,14 @@ export function ProtectedRoute() {
 export function PublicOnlyRoute() {
   const { isAuthenticated, initializing } = useAuth()
   const location = useLocation()
-  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || '/'
+  const fromLoc = (
+    location.state as {
+      from?: { pathname?: string; search?: string; hash?: string }
+    } | null
+  )?.from
+  const from = fromLoc?.pathname
+    ? `${fromLoc.pathname}${fromLoc.search ?? ''}${fromLoc.hash ?? ''}`
+    : '/'
 
   if (initializing) return <AuthScreenLoader />
   if (isAuthenticated) {

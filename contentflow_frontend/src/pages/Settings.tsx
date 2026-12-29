@@ -380,7 +380,7 @@ function LiveSettingsPage() {
             <Card>
               <CardHeader
                 title="Notification preferences"
-                subtitle="Choose which alerts ContentFlow AI generates for you."
+                subtitle="Choose which alerts ContentFlow Automation generates for you."
               />
               <div className="divide-y divide-line px-5 pb-2">
                 <Row
@@ -904,7 +904,7 @@ function MockSettingsPage() {
                 <Row title="Post published" text="Get notified when a scheduled post goes live."><Toggle label="Post published" checked={settings.notifyPublished} onChange={t('notifyPublished')} /></Row>
                 <Row title="Publishing failures" text="Alert me immediately if a post fails to publish."><Toggle label="Publishing failures" checked={settings.notifyFailed} onChange={t('notifyFailed')} /></Row>
                 <Row title="Weekly performance report" text="A summary of reach and engagement every Monday."><Toggle label="Weekly report" checked={settings.notifyWeekly} onChange={t('notifyWeekly')} /></Row>
-                <Row title="Product updates" text="New features and tips from ContentFlow AI."><Toggle label="Product updates" checked={settings.notifyProduct} onChange={t('notifyProduct')} /></Row>
+                <Row title="Product updates" text="New features and tips from ContentFlow Automation."><Toggle label="Product updates" checked={settings.notifyProduct} onChange={t('notifyProduct')} /></Row>
                 <Row title="New incoming messages" text="Alert me when customers message WhatsApp or Messenger."><Toggle label="New incoming messages" checked={settings.notifyMessages} onChange={t('notifyMessages')} /></Row>
                 <Row title="Pending AI approvals" text="Tell me when an AI reply is waiting for my approval."><Toggle label="Pending AI approvals" checked={settings.notifyApprovals} onChange={t('notifyApprovals')} /></Row>
                 <Row title="Failed publishing tasks" text="Alert me when a social or website post fails to publish."><Toggle label="Failed publishing tasks" checked={settings.notifyPublishFail} onChange={t('notifyPublishFail')} /></Row>
@@ -971,7 +971,7 @@ function MockSettingsPage() {
           )}
 
           {section === 'appearance' && (
-            <Card><CardHeader title="Theme" subtitle="Choose how ContentFlow AI looks to you." />
+            <Card><CardHeader title="Theme" subtitle="Choose how ContentFlow Automation looks to you." />
               <div className="grid gap-3 p-5 sm:grid-cols-3">
                 {([['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'System', Monitor]] as const).map(([id, label, I]) => (
                   <button key={id} aria-pressed={settings.theme === id} onClick={() => setSettings({ theme: id })} className={cn('rounded-xl border p-4 text-left transition-all', settings.theme === id ? 'border-brand ring-2 ring-brand/30' : 'border-line hover:bg-subtle')}>

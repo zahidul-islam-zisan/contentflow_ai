@@ -86,4 +86,16 @@ select.input {
   @apply pointer-events-none float-left h-0 text-muted/70;
 }
 
+.login-glass-input {
+  background: transparent;
+}
+.login-glass-input:-webkit-autofill,
+.login-glass-input:-webkit-autofill:hover,
+.login-glass-input:-webkit-autofill:focus,
+.login-glass-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+  -webkit-text-fill-color: #191547 !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

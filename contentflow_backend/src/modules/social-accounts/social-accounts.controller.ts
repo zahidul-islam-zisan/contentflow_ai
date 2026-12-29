@@ -32,6 +32,10 @@ import {
   ConnectSocialAccountDto,
   ListSocialAccountsDto,
 } from './dto/create-social-account.dto.js';
+import {
+  CompleteMetaOAuthSelectionDto,
+  MetaOAuthSessionResponseDto,
+} from './dto/meta-oauth-selection.dto.js';
 import { SocialAccountResponseDto } from './dto/social-account-response.dto.js';
 import {
   ReconnectSocialAccountDto,
@@ -91,8 +95,43 @@ export class SocialAccountsController {
   getOAuthUrl(
     @CurrentUser('id') userId: string,
     @Param('provider') provider: string,
+    @Query('target') target?: string,
   ): { authorizeUrl: string; provider: string; redirectUri: string } {
-    return this.socialAccountsService.getOAuthAuthorizeUrl(userId, provider);
+    return this.socialAccountsService.getOAuthAuthorizeUrl(
+      userId,
+      provider,
+      target,
+    );
+  }
+
+  @Get('oauth/meta/session/:sessionId')
+  @ApiOperation({
+    summary:
+      'Retrieve discovered Facebook Pages and linked Instagram Business Accounts for a pending Meta OAuth session',
+  })
+  @ApiOkResponse({ type: MetaOAuthSessionResponseDto })
+  @ApiNotFoundResponse({ type: ErrorResponseDto })
+  getMetaOAuthSession(
+    @CurrentUser('id') userId: string,
+    @Param('sessionId') sessionId: string,
+  ): MetaOAuthSessionResponseDto {
+    return this.socialAccountsService.getMetaOAuthSession(userId, sessionId);
+  }
+
+  @Post('oauth/meta/select')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Complete Meta OAuth by connecting the selected Facebook Page and/or linked Instagram Business Account',
+  })
+  @ApiOkResponse({ type: [SocialAccountResponseDto] })
+  @ApiBadRequestResponse({ type: ErrorResponseDto })
+  @ApiNotFoundResponse({ type: ErrorResponseDto })
+  completeMetaOAuthSelection(
+    @CurrentUser('id') userId: string,
+    @Body() dto: CompleteMetaOAuthSelectionDto,
+  ): Promise<SocialAccountResponseDto[]> {
+    return this.socialAccountsService.completeMetaOAuthSelection(userId, dto);
   }
 
   @Public()
@@ -105,6 +144,7 @@ export class SocialAccountsController {
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error') oauthError: string | undefined,
+    @Query('error_description') oauthErrorDescription: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     const redirectTarget = await this.socialAccountsService.handleOAuthCallback(
@@ -112,6 +152,7 @@ export class SocialAccountsController {
       code,
       state,
       oauthError,
+      oauthErrorDescription,
     );
     res.redirect(redirectTarget);
   }

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Link2,
   RefreshCw,
@@ -29,7 +31,10 @@ import type {
   SocialAccountRecord,
 } from '@/features/publishing/types'
 import { isMockMode } from '@/services/api-client'
-import { socialAccountsService } from '@/services/social-accounts.service'
+import {
+  socialAccountsService,
+  type MetaOAuthSessionResponse,
+} from '@/services/social-accounts.service'
 import { useApp } from '@/store/AppContext'
 import type { Platform } from '@/types'
 import { cn, compact, fmtDate, platformMeta } from '@/lib/utils'
@@ -88,11 +93,22 @@ export default function Accounts() {
   const [connecting, setConnecting] = useState<Platform | null>(null)
   const [saving, setSaving] = useState(false)
   const [oauthBusy, setOauthBusy] = useState(false)
+  const [oauthRedirectUri, setOauthRedirectUri] = useState<string | null>(null)
+  const [oauthBannerError, setOauthBannerError] = useState<string | null>(null)
+  const [copiedRedirect, setCopiedRedirect] = useState(false)
   const [syncingId, setSyncingId] = useState<string | null>(null)
   const [disc, setDisc] = useState<{
     platform: Platform
     recordId?: string
   } | null>(null)
+
+  // Meta multi-page + linked Instagram picker modal
+  const [metaSession, setMetaSession] =
+    useState<MetaOAuthSessionResponse | null>(null)
+  const [metaSessionLoading, setMetaSessionLoading] = useState(false)
+  const [selectedFbPageId, setSelectedFbPageId] = useState<string>('')
+  const [selectedIgAccountId, setSelectedIgAccountId] = useState<string>('')
+  const [completingMeta, setCompletingMeta] = useState(false)
 
   // Connect form inputs (live mode)
   const [displayName, setDisplayName] = useState('')
@@ -124,23 +140,75 @@ export default function Accounts() {
     const oauthStatus = searchParams.get('oauth')
     if (!oauthStatus) return
     const provider = searchParams.get('provider') ?? 'account'
+
     if (oauthStatus === 'success') {
+      setOauthBannerError(null)
       toast(`${provider.toUpperCase()} connected via OAuth.`)
       void loadLive()
-    } else if (oauthStatus === 'error') {
-      toast(
-        searchParams.get('reason') ?? `OAuth connection failed for ${provider}.`,
-        'error',
-      )
+      setSearchParams({}, { replace: true })
+      return
     }
-    setSearchParams({}, { replace: true })
+
+    if (oauthStatus === 'error') {
+      const reason =
+        searchParams.get('reason') ?? `OAuth connection failed for ${provider}.`
+      setOauthBannerError(`${provider.toUpperCase()}: ${reason}`)
+      toast(reason, 'error')
+      setSearchParams({}, { replace: true })
+      return
+    }
+
+    if (oauthStatus === 'select' && provider === 'meta') {
+      const sessionId = searchParams.get('session')
+      const target =
+        searchParams.get('target') === 'instagram' ? 'instagram' : 'facebook'
+      setSearchParams({}, { replace: true })
+      if (!sessionId) {
+        toast('Missing Meta OAuth selection session.', 'error')
+        return
+      }
+      setOauthBannerError(null)
+      setMetaSessionLoading(true)
+      socialAccountsService
+        .getMetaOAuthSession(sessionId)
+        .then((session) => {
+          setMetaSession(session)
+          const firstWithIg = session.pages.find(
+            (p) => p.instagramBusinessAccount,
+          )
+          if (target === 'instagram') {
+            setSelectedFbPageId('')
+            setSelectedIgAccountId(
+              firstWithIg?.instagramBusinessAccount?.id ?? '',
+            )
+          } else {
+            const firstPage = session.pages[0]
+            setSelectedFbPageId(firstPage?.id ?? '')
+            setSelectedIgAccountId(
+              firstPage?.instagramBusinessAccount?.id ?? '',
+            )
+          }
+        })
+        .catch((err) => {
+          toast(
+            getApiErrorMessage(
+              err,
+              'Meta OAuth session expired. Please try connecting again.',
+            ),
+            'error',
+          )
+        })
+        .finally(() => setMetaSessionLoading(false))
+    }
   }, [searchParams, setSearchParams, toast, loadLive])
 
   const handleStartOAuth = async (platform: Platform) => {
     const provider = platform === 'linkedin' ? 'linkedin' : 'meta'
     setOauthBusy(true)
+    setOauthBannerError(null)
     try {
-      const res = await socialAccountsService.getOAuthUrl(provider)
+      const res = await socialAccountsService.getOAuthUrl(provider, platform)
+      setOauthRedirectUri(res.redirectUri)
       window.location.assign(res.authorizeUrl)
     } catch (err) {
       toast(
@@ -155,13 +223,72 @@ export default function Accounts() {
     }
   }
 
+  const handleCompleteMetaSelection = async () => {
+    if (!metaSession) return
+    if (!selectedFbPageId && !selectedIgAccountId) {
+      toast(
+        'Select at least one Facebook Page or Instagram Business Account.',
+        'error',
+      )
+      return
+    }
+    setCompletingMeta(true)
+    try {
+      const connectedRows = await socialAccountsService.completeMetaOAuthSelection(
+        {
+          sessionId: metaSession.sessionId,
+          facebookPageId: selectedFbPageId || undefined,
+          instagramAccountId: selectedIgAccountId || undefined,
+        },
+      )
+      setMetaSession(null)
+      setSelectedFbPageId('')
+      setSelectedIgAccountId('')
+      await loadLive()
+      toast(
+        `Connected ${connectedRows.map((r) => `${r.displayName} (${r.platform})`).join(' and ')}.`,
+      )
+    } catch (err) {
+      toast(
+        getApiErrorMessage(err, 'Failed to connect selected Meta accounts.'),
+        'error',
+      )
+    } finally {
+      setCompletingMeta(false)
+    }
+  }
+
   const openConnect = (platform: Platform, existing?: SocialAccountRecord) => {
     const def = accountDefaults[platform]
     setDisplayName(existing?.displayName ?? def.name)
     setHandle(existing?.handle ?? def.handle)
     setExternalAccountId(existing?.externalAccountId ?? def.externalId)
     setAccessToken('')
+    setOauthRedirectUri(null)
+    setCopiedRedirect(false)
     setConnecting(platform)
+
+    if (!isMockMode) {
+      const provider = platform === 'linkedin' ? 'linkedin' : 'meta'
+      void socialAccountsService
+        .getOAuthUrl(provider, platform)
+        .then((res) => setOauthRedirectUri(res.redirectUri))
+        .catch(() => {
+          // Non-fatal: user may configure credentials later or paste manual token
+        })
+    }
+  }
+
+  const handleCopyRedirectUri = async () => {
+    if (!oauthRedirectUri) return
+    try {
+      await navigator.clipboard.writeText(oauthRedirectUri)
+      setCopiedRedirect(true)
+      setTimeout(() => setCopiedRedirect(false), 1600)
+      toast('Redirect URI copied.')
+    } catch {
+      toast('Could not copy redirect URI.', 'error')
+    }
   }
 
   const slots: Array<{
@@ -176,9 +303,17 @@ export default function Accounts() {
   }> = isMockMode
     ? mockAccounts.map((a) => ({ ...a }))
     : (['facebook', 'instagram', 'linkedin'] as Platform[]).map((platform) => {
-        const record = liveAccounts.find(
-          (r) => r.platform === toApiPlatform(platform),
-        )
+        const apiPlatform = toApiPlatform(platform)
+        const record =
+          liveAccounts.find(
+            (r) => r.platform === apiPlatform && r.status === 'CONNECTED',
+          ) ??
+          liveAccounts.find(
+            (r) =>
+              r.platform === apiPlatform &&
+              (r.status === 'EXPIRED' || r.status === 'ERROR'),
+          ) ??
+          liveAccounts.find((r) => r.platform === apiPlatform)
         if (!record) {
           return { platform, status: 'disconnected' as const }
         }
@@ -222,9 +357,11 @@ export default function Accounts() {
     }
 
     try {
-      const existing = liveAccounts.find(
-        (r) => r.platform === toApiPlatform(p),
-      )
+      const apiPlatform = toApiPlatform(p)
+      const existing =
+        liveAccounts.find(
+          (r) => r.platform === apiPlatform && r.status === 'CONNECTED',
+        ) ?? liveAccounts.find((r) => r.platform === apiPlatform)
       if (existing) {
         await socialAccountsService.reconnect(existing.id, {
           accessToken: accessToken.trim() || undefined,
@@ -346,6 +483,23 @@ export default function Accounts() {
         title="Social Accounts"
         text={`${connected} of ${slots.length} platforms connected. Connect accounts to publish directly from ContentFlow.`}
       />
+      {oauthBannerError && (
+        <div
+          role="alert"
+          className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
+            <div>
+              <p className="font-semibold text-danger">OAuth connection failed</p>
+              <p className="mt-0.5 text-xs text-ink">{oauthBannerError}</p>
+            </div>
+          </div>
+          <Button size="sm" onClick={() => setOauthBannerError(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {slots.some((a) => a.status === 'expired') && (
         <div
           role="alert"
@@ -487,13 +641,36 @@ export default function Accounts() {
                   )}
                   {ok && (
                     <>
+                      {!isMockMode &&
+                        (a.platform === 'facebook' ||
+                          a.platform === 'instagram') && (
+                          <Button
+                            icon={ExternalLink}
+                            variant="secondary"
+                            className="flex-1"
+                            loading={oauthBusy}
+                            onClick={() => void handleStartOAuth(a.platform)}
+                          >
+                            {a.platform === 'facebook' ? 'Switch Page' : 'Switch'}
+                          </Button>
+                        )}
                       <Button
                         icon={RefreshCw}
-                        className="flex-1"
+                        className={
+                          !isMockMode &&
+                          (a.platform === 'facebook' ||
+                            a.platform === 'instagram')
+                            ? ''
+                            : 'flex-1'
+                        }
                         loading={!!a.record && syncingId === a.record.id}
                         onClick={() => void handleSync(a)}
                       >
-                        Sync
+                        {!isMockMode &&
+                        (a.platform === 'facebook' ||
+                          a.platform === 'instagram')
+                          ? ''
+                          : 'Sync'}
                       </Button>
                       <Button
                         icon={Unlink}
@@ -503,8 +680,13 @@ export default function Accounts() {
                             recordId: a.record?.id,
                           })
                         }
+                        aria-label="Disconnect"
                       >
-                        Disconnect
+                        {!isMockMode &&
+                        (a.platform === 'facebook' ||
+                          a.platform === 'instagram')
+                          ? ''
+                          : 'Disconnect'}
                       </Button>
                     </>
                   )}
@@ -533,7 +715,7 @@ export default function Accounts() {
         title={connecting ? `Connect ${platformMeta[connecting].label}` : ''}
         description={
           isMockMode
-            ? 'ContentFlow AI is requesting permission to:'
+            ? 'ContentFlow Automation is requesting permission to:'
             : 'Save account metadata (and optional OAuth access token) to connect this publishing destination.'
         }
         footer={
@@ -570,6 +752,36 @@ export default function Accounts() {
                 >
                   Continue with {connecting === 'linkedin' ? 'LinkedIn' : 'Meta'} OAuth
                 </Button>
+                {oauthRedirectUri && (
+                  <div className="rounded-xl border border-line bg-subtle/50 p-2.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-muted">
+                        Registered OAuth Redirect URI
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyRedirectUri()}
+                        className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
+                      >
+                        {copiedRedirect ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedRedirect ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="mt-1 break-all font-mono text-[10px] text-ink">
+                      {oauthRedirectUri}
+                    </p>
+                  </div>
+                )}
+                {connecting === 'instagram' && (
+                  <p className="rounded-lg bg-brand-soft/60 px-3 py-2 text-[11px] text-ink">
+                    Instagram connects through Meta OAuth using an{' '}
+                    <strong>Instagram Business/Creator account</strong> linked to one of your Facebook Pages.
+                  </p>
+                )}
                 <p className="text-center text-[11px] text-muted">
                   Or connect directly with your Page/Account ID and encrypted token below:
                 </p>
@@ -624,6 +836,174 @@ export default function Accounts() {
           </div>
         )}
       </Modal>
+      {/* Meta Multi-Page & Linked Instagram Picker Modal */}
+      <Modal
+        open={metaSessionLoading || !!metaSession}
+        onClose={() => !completingMeta && setMetaSession(null)}
+        title="Select Facebook Page & Instagram Account"
+        description="Choose exactly which Facebook Page and/or linked Instagram Business Account to activate in ContentFlow Automation."
+        footer={
+          <>
+            <Button
+              onClick={() => setMetaSession(null)}
+              disabled={completingMeta}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              loading={completingMeta}
+              disabled={
+                metaSessionLoading || (!selectedFbPageId && !selectedIgAccountId)
+              }
+              onClick={() => void handleCompleteMetaSelection()}
+            >
+              Connect Selected
+            </Button>
+          </>
+        }
+      >
+        {metaSessionLoading ? (
+          <div className="space-y-3 py-2">
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+          </div>
+        ) : metaSession ? (
+          <div className="space-y-5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                Facebook Pages ({metaSession.pages.length})
+              </p>
+              <div className="space-y-2">
+                {metaSession.pages.map((page) => {
+                  const selected = selectedFbPageId === page.id
+                  return (
+                    <button
+                      key={page.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedFbPageId(selected ? '' : page.id)
+                        if (!selected && page.instagramBusinessAccount && !selectedIgAccountId) {
+                          setSelectedIgAccountId(
+                            page.instagramBusinessAccount.id,
+                          )
+                        }
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors',
+                        selected
+                          ? 'border-brand bg-brand-soft/60 ring-1 ring-brand'
+                          : 'border-line bg-surface hover:bg-subtle/60',
+                      )}
+                    >
+                      <Avatar
+                        name={page.name}
+                        size={40}
+                        tone="#1877F2"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-ink">
+                          {page.name}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                          <span>ID: {page.id}</span>
+                          {page.followersCount !== null && (
+                            <span>· {compact(page.followersCount)} followers</span>
+                          )}
+                          {page.instagramBusinessAccount && (
+                            <Badge className="bg-brand-soft text-[10px] text-brand-strong">
+                              IG: @
+                              {page.instagramBusinessAccount.username ||
+                                page.instagramBusinessAccount.name}
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={cn(
+                          'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border',
+                          selected
+                            ? 'border-brand bg-brand text-white'
+                            : 'border-line bg-surface',
+                        )}
+                      >
+                        {selected && <Check className="h-3 w-3" />}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-line pt-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                Linked Instagram Business Accounts
+              </p>
+              {metaSession.pages.some((p) => p.instagramBusinessAccount) ? (
+                <div className="space-y-2">
+                  {metaSession.pages
+                    .filter((p) => p.instagramBusinessAccount)
+                    .map((page) => {
+                      const ig = page.instagramBusinessAccount!
+                      const selected = selectedIgAccountId === ig.id
+                      return (
+                        <button
+                          key={ig.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedIgAccountId(selected ? '' : ig.id)
+                          }
+                          className={cn(
+                            'flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors',
+                            selected
+                              ? 'border-brand bg-brand-soft/60 ring-1 ring-brand'
+                              : 'border-line bg-surface hover:bg-subtle/60',
+                          )}
+                        >
+                          <Avatar name={ig.name} size={40} tone="#E1306C" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-bold text-ink">
+                              {ig.name}
+                            </p>
+                            <p className="truncate text-xs text-muted">
+                              {ig.username ? `@${ig.username}` : `ID: ${ig.id}`} ·
+                              Linked to {page.name}
+                              {ig.followersCount !== null
+                                ? ` · ${compact(ig.followersCount)} followers`
+                                : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border',
+                              selected
+                                ? 'border-brand bg-brand text-white'
+                                : 'border-line bg-surface',
+                            )}
+                          >
+                            {selected && <Check className="h-3 w-3" />}
+                          </span>
+                        </button>
+                      )
+                    })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-line bg-subtle/40 p-3 text-xs text-muted">
+                  No Instagram Business Account was found linked to your Facebook
+                  Pages. To connect Instagram, switch your Instagram account to{' '}
+                  <strong className="text-ink">Business / Creator</strong> and
+                  link it to one of your Facebook Pages in{' '}
+                  <strong className="text-ink">
+                    Meta Business Suite → Settings → Accounts
+                  </strong>
+                  , then reconnect.
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
       <ConfirmDialog
         open={!!disc}
         onClose={() => setDisc(null)}

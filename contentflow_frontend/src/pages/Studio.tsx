@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArchiveRestore,
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -15,7 +16,6 @@ import {
   History,
   Image as ImageIcon,
   Info,
-  Layers,
   PanelLeftOpen,
   PenLine,
   Plus,
@@ -48,6 +48,7 @@ import {
   ContentTypeBadge,
   MediaPickerModal,
   MediaTypeBadge,
+  PlatformPostCanvas,
   RichTextEditor,
   StudioAiSidebar,
   StudioImportPanel,
@@ -56,6 +57,7 @@ import {
   VariantEditorPanel,
   type PublishingIntegrationsSnapshot,
   type StudioPreviewTab,
+  type StudioPublishPlatform,
   type StudioSeoDraft,
 } from '@/features/content/components'
 import {
@@ -124,7 +126,7 @@ interface RecoverySnapshot {
 }
 
 type CreationMode = 'write' | 'ai' | 'import'
-type CenterTab = 'MASTER' | ContentPlatform
+type CenterTab = 'MASTER' | StudioPublishPlatform
 
 const DEFAULT_FORM: FormState = {
   contentType: 'ARTICLE',
@@ -153,8 +155,7 @@ function parseCenterTab(raw: string | null): CenterTab {
     upper === 'FACEBOOK' ||
     upper === 'INSTAGRAM' ||
     upper === 'LINKEDIN' ||
-    upper === 'WEBSITE' ||
-    upper === 'WHATSAPP'
+    upper === 'WEBSITE'
   ) {
     return upper
   }
@@ -229,6 +230,9 @@ export default function Studio() {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewInitialTab, setPreviewInitialTab] =
     useState<StudioPreviewTab>('MASTER')
+  const [platformEditMode, setPlatformEditMode] = useState<
+    Partial<Record<StudioPublishPlatform, boolean>>
+  >({})
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false)
   const [newConfirmOpen, setNewConfirmOpen] = useState(false)
 
@@ -271,16 +275,19 @@ export default function Studio() {
       const matched = content.variants.find(
         (v) => v.id === selectedVariantParam,
       )
-      if (matched) {
+      if (matched && matched.platform !== 'WHATSAPP') {
         setCenterTab(matched.platform)
         return
       }
     }
     if (rawTabParam === 'variants' && content?.variants?.length) {
       const firstActive =
-        content.variants.find((v) => v.status !== 'ARCHIVED') ??
-        content.variants[0]
-      setCenterTab(firstActive.platform)
+        content.variants.find(
+          (v) => v.status !== 'ARCHIVED' && v.platform !== 'WHATSAPP',
+        ) ?? content.variants.find((v) => v.platform !== 'WHATSAPP')
+      if (firstActive) {
+        setCenterTab(firstActive.platform as StudioPublishPlatform)
+      }
       return
     }
     const parsed = parseCenterTab(rawTabParam)
@@ -316,7 +323,7 @@ export default function Studio() {
     const variantPlatforms = Array.from(
       new Set(
         content.variants
-          .filter((v) => v.status !== 'ARCHIVED')
+          .filter((v) => v.status !== 'ARCHIVED' && v.platform !== 'WHATSAPP')
           .map((v) => v.platform),
       ),
     )
@@ -519,26 +526,9 @@ export default function Studio() {
   const bodyPlain = useMemo(() => richTextToPlainText(form.body), [form.body])
   const bodyWords = useMemo(() => wordCount(bodyPlain), [bodyPlain])
 
-  const showWhatsAppTab = useMemo(
-    () =>
-      integrations?.whatsappChannel?.status === 'CONNECTED' ||
-      Boolean(
-        content?.variants.some(
-          (v) => v.platform === 'WHATSAPP' && v.status !== 'ARCHIVED',
-        ),
-      ),
-    [integrations, content],
-  )
-
-  const centerPlatforms: ContentPlatform[] = useMemo(
-    () => [
-      'FACEBOOK',
-      'INSTAGRAM',
-      'LINKEDIN',
-      'WEBSITE',
-      ...(showWhatsAppTab ? (['WHATSAPP'] as ContentPlatform[]) : []),
-    ],
-    [showWhatsAppTab],
+  const centerPlatforms: StudioPublishPlatform[] = useMemo(
+    () => ['FACEBOOK', 'INSTAGRAM', 'LINKEDIN', 'WEBSITE'],
+    [],
   )
 
   const togglePlatform = useCallback((platform: ContentPlatform) => {
@@ -917,8 +907,9 @@ export default function Studio() {
   }
 
   const handleGenerateSingleVariant = async (
-    platform: ContentPlatform,
+    platform: StudioPublishPlatform,
     mode: 'ai' | 'manual',
+    openEditorAfter = false,
   ) => {
     setGeneratingSinglePlatform(platform)
     try {
@@ -983,11 +974,15 @@ export default function Studio() {
       if (!selectedPlatforms.includes(platform)) {
         setSelectedPlatforms((prev) => [...prev, platform])
       }
+      setPlatformEditMode((prev) => ({
+        ...prev,
+        [platform]: openEditorAfter,
+      }))
       setCenterTab(platform)
       toast(
         mode === 'ai'
-          ? `Generated ${CONTENT_PLATFORM_META[platform].label} variant with Gemini.`
-          : `Created manual ${CONTENT_PLATFORM_META[platform].label} variant.`,
+          ? `Optimized ${CONTENT_PLATFORM_META[platform].label} post with Gemini.`
+          : `Created custom ${CONTENT_PLATFORM_META[platform].label} variant.`,
       )
     } catch (err) {
       toast(
@@ -1104,6 +1099,16 @@ export default function Studio() {
       (w) => w.status === 'CONNECTED' && w.isPublishingActive,
     )
     return site ? { name: site.name, siteUrl: site.siteUrl } : null
+  }, [integrations])
+
+  const connectedAccountHandles = useMemo(() => {
+    const map: Partial<Record<ContentPlatform, string>> = {}
+    for (const acc of integrations?.socialAccounts ?? []) {
+      if (acc.status === 'CONNECTED' && acc.handle && !map[acc.platform]) {
+        map[acc.platform] = acc.handle
+      }
+    }
+    return map
   }, [integrations])
 
   const connectedAccountNames = useMemo(() => {
@@ -2156,82 +2161,113 @@ export default function Studio() {
                 )}
               </div>
             ) : (
-              /* Tab Content: PLATFORM VARIANT */
+              /* Tab Content: PLATFORM-NATIVE POST VIEW / VARIANT EDITOR */
               <div className="p-4 sm:p-5">
-                {content && activePlatformVariant ? (
-                  <VariantEditorPanel
-                    key={activePlatformVariant.id}
-                    content={content}
-                    variant={activePlatformVariant}
-                    versions={versions}
-                    allMediaLinks={allMediaLinks}
-                    saving={busy}
-                    onSave={async (variantId, input) => {
-                      await updateVariant(variantId, input)
-                      toast(
-                        input.status === 'READY'
-                          ? `${CONTENT_PLATFORM_META[centerTab].label} variant marked Ready.`
-                          : `${CONTENT_PLATFORM_META[centerTab].label} variant saved.`,
-                      )
-                    }}
-                    onArchive={async (variantId) => {
-                      await archiveVariant(variantId)
-                      toast(
-                        `${CONTENT_PLATFORM_META[centerTab].label} variant archived.`,
-                      )
-                    }}
-                    onRegenerate={async (variantId, input) => {
-                      await regenerateVariant(variantId, input)
-                      toast(
-                        `Created fresh ${CONTENT_PLATFORM_META[centerTab].label} variant for v${versionNumber}.`,
-                      )
-                    }}
-                    onAttachMedia={attachMedia}
-                    onDetachMedia={detachMedia}
-                    onPreview={() => openPreviewAt(centerTab)}
-                    onToast={toast}
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line bg-subtle/30 px-6 py-12 text-center">
-                    <ContentPlatformIcon platform={centerTab} size={40} />
-                    <h3 className="mt-3 font-display text-base font-bold text-ink">
-                      No {CONTENT_PLATFORM_META[centerTab].label} Variant Yet
-                    </h3>
-                    <p className="mt-1 max-w-md text-xs text-muted">
-                      {centerTab === 'WHATSAPP'
-                        ? 'Draft a concise WhatsApp Business alert/template copy separate from social feed posts.'
-                        : `Create an independently editable ${CONTENT_PLATFORM_META[centerTab].label} variant from your Master Content without changing the original.`}
-                    </p>
-                    <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                {platformEditMode[centerTab] &&
+                content &&
+                activePlatformVariant ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <Button
-                        variant="primary"
-                        icon={Sparkles}
-                        loading={generatingSinglePlatform === centerTab}
-                        disabled={isArchived || busy}
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        icon={ArrowLeft}
                         onClick={() =>
-                          void handleGenerateSingleVariant(centerTab, 'ai')
+                          setPlatformEditMode((prev) => ({
+                            ...prev,
+                            [centerTab]: false,
+                          }))
                         }
                       >
-                        Generate with Gemini AI
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        icon={Layers}
-                        loading={generatingSinglePlatform === centerTab}
-                        disabled={isArchived || busy}
-                        onClick={() =>
-                          void handleGenerateSingleVariant(centerTab, 'manual')
-                        }
-                      >
-                        Create Manual Variant
+                        Back to {CONTENT_PLATFORM_META[centerTab].label} Post View
                       </Button>
                     </div>
-                    <p className="mt-3 text-[11px] text-muted">
-                      {content
-                        ? `Linked to Master Content Version ${versionNumber}`
-                        : 'Master Content will be saved as Draft v1 first.'}
-                    </p>
+                    <VariantEditorPanel
+                      key={activePlatformVariant.id}
+                      content={content}
+                      variant={activePlatformVariant}
+                      versions={versions}
+                      allMediaLinks={allMediaLinks}
+                      saving={busy}
+                      onSave={async (variantId, input) => {
+                        await updateVariant(variantId, input)
+                        toast(
+                          input.status === 'READY'
+                            ? `${CONTENT_PLATFORM_META[centerTab].label} variant marked Ready.`
+                            : `${CONTENT_PLATFORM_META[centerTab].label} variant saved.`,
+                        )
+                      }}
+                      onArchive={async (variantId) => {
+                        await archiveVariant(variantId)
+                        setPlatformEditMode((prev) => ({
+                          ...prev,
+                          [centerTab]: false,
+                        }))
+                        toast(
+                          `${CONTENT_PLATFORM_META[centerTab].label} variant archived.`,
+                        )
+                      }}
+                      onRegenerate={async (variantId, input) => {
+                        await regenerateVariant(variantId, input)
+                        toast(
+                          `Created fresh ${CONTENT_PLATFORM_META[centerTab].label} variant for v${versionNumber}.`,
+                        )
+                      }}
+                      onAttachMedia={attachMedia}
+                      onDetachMedia={detachMedia}
+                      onPreview={() => openPreviewAt(centerTab)}
+                      onToast={toast}
+                    />
                   </div>
+                ) : (
+                  <PlatformPostCanvas
+                    platform={centerTab}
+                    master={{
+                      title: form.title,
+                      slug: normalizedSlug,
+                      category: resolvedCategory || null,
+                      description: form.description.trim() || null,
+                      body: form.body,
+                      versionNumber,
+                    }}
+                    variant={activePlatformVariant}
+                    mediaAssets={attachedMediaAssets}
+                    accountName={
+                      centerTab === 'WEBSITE'
+                        ? connectedWebsiteInfo?.name
+                        : connectedAccountNames[centerTab]
+                    }
+                    accountHandle={connectedAccountHandles[centerTab]}
+                    websiteUrl={connectedWebsiteInfo?.siteUrl}
+                    optimizing={generatingSinglePlatform === centerTab}
+                    customizing={
+                      !activePlatformVariant &&
+                      generatingSinglePlatform === centerTab
+                    }
+                    disabled={isArchived || busy}
+                    onOptimizeWithAi={() =>
+                      void handleGenerateSingleVariant(centerTab, 'ai', false)
+                    }
+                    onCustomize={() => {
+                      if (content && activePlatformVariant) {
+                        setPlatformEditMode((prev) => ({
+                          ...prev,
+                          [centerTab]: true,
+                        }))
+                      } else {
+                        void handleGenerateSingleVariant(
+                          centerTab,
+                          'manual',
+                          true,
+                        )
+                      }
+                    }}
+                    onAttachImage={() => setMediaPickerOpen(true)}
+                    onRegenerateOutdated={() =>
+                      void handleGenerateSingleVariant(centerTab, 'ai', false)
+                    }
+                  />
                 )}
               </div>
             )}
@@ -2374,7 +2410,7 @@ export default function Studio() {
         mediaAssets={attachedMediaAssets}
         connectedWebsite={connectedWebsiteInfo}
         connectedAccountNames={connectedAccountNames}
-        includeWhatsApp={showWhatsAppTab}
+        includeWhatsApp={false}
       />
 
       {/* MEDIA PICKER MODAL */}

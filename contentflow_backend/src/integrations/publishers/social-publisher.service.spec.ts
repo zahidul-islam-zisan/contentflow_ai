@@ -60,9 +60,9 @@ describe('SocialPublisherService', () => {
     expect(res.externalPostId).toBe('ig_post_99');
   });
 
-  it('publishes to LinkedIn REST Posts API and reads x-restli-id', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(null, {
+  it('publishes to LinkedIn UGC Posts API without expiring version headers', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: 'urn:li:share:987654' }), {
         status: 201,
         headers: { 'x-restli-id': 'urn:li:share:987654' },
       }),
@@ -74,6 +74,11 @@ describe('SocialPublisherService', () => {
       accessToken: 'li-token',
       snapshot: { caption: 'Executive briefing' },
     });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.linkedin.com/v2/ugcPosts');
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    expect(headers['LinkedIn-Version']).toBeUndefined();
     expect(res.externalPostId).toBe('urn:li:share:987654');
   });
 });

@@ -5,10 +5,10 @@ import { useApp } from '@/store/AppContext'
 import { cn } from '@/lib/utils'
 
 const faqs = [
-  ['How does AI content generation work?', 'You provide a topic or source text, choose a tone, language and length, and ContentFlow AI drafts a news article, summary, SEO fields and platform-specific captions. You can edit everything before saving.'],
+  ['How does AI content generation work?', 'You provide a topic or source text, choose a tone, language and length, and ContentFlow Automation drafts a news article, summary, SEO fields and platform-specific captions. You can edit everything before saving.'],
   ['Can I schedule posts for several platforms at once?', 'Yes. When scheduling, select any combination of Facebook, Instagram and LinkedIn. Each platform keeps its own caption and hashtags.'],
   ['What happens if a post fails to publish?', 'Failed posts appear in the Publishing Queue with the reason. Reconnect the account if needed, then click Retry.'],
-  ['Does ContentFlow AI fact-check articles?', 'AI drafts should always be reviewed by an editor. Use the readability and SEO panels as guidance, and verify all facts before publishing.'],
+  ['Does ContentFlow Automation fact-check articles?', 'AI drafts should always be reviewed by an editor. Use the readability and SEO panels as guidance, and verify all facts before publishing.'],
   ['Which languages are supported?', 'English and Bangla are available in this version, with more languages planned.'],
 ]
 

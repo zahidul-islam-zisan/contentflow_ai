@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -19,6 +19,10 @@ import type {
   ConnectSocialAccountDto,
   ListSocialAccountsDto,
 } from './dto/create-social-account.dto.js';
+import type {
+  CompleteMetaOAuthSelectionDto,
+  MetaOAuthSessionResponseDto,
+} from './dto/meta-oauth-selection.dto.js';
 import type { SocialAccountResponseDto } from './dto/social-account-response.dto.js';
 import type {
   ReconnectSocialAccountDto,
@@ -57,20 +61,88 @@ export function toSocialAccountResponse(
 }
 
 export type OAuthProvider = 'meta' | 'linkedin';
+export type OAuthTarget = 'facebook' | 'instagram' | 'linkedin';
+
+const META_SESSION_TTL_MS = 10 * 60_000;
+const META_OAUTH_SCOPES = [
+  'pages_show_list',
+  'pages_manage_posts',
+  'pages_read_engagement',
+  'instagram_basic',
+  'instagram_content_publish',
+];
 
 interface OAuthStatePayload {
   userId: string;
   provider: OAuthProvider;
+  target?: OAuthTarget;
   exp: number;
+}
+
+interface PendingMetaPage {
+  id: string;
+  name: string;
+  pageAccessToken: string;
+  avatarUrl: string | null;
+  followersCount: number | null;
+  instagramBusinessAccount: {
+    id: string;
+    username: string | null;
+    name: string;
+    profilePictureUrl: string | null;
+    followersCount: number | null;
+  } | null;
+}
+
+interface PendingMetaOAuthSession {
+  id: string;
+  userId: string;
+  target: 'facebook' | 'instagram';
+  expiresAtMs: number;
+  pages: PendingMetaPage[];
+}
+
+export function resolvePublicOrigin(raw?: string | null): string {
+  const candidate = (raw ?? '').trim();
+  if (!candidate) return 'http://localhost:3000';
+  try {
+    return new URL(candidate).origin;
+  } catch {
+    return candidate.replace(/\/+$/, '');
+  }
 }
 
 @Injectable()
 export class SocialAccountsService {
+  private readonly pendingMetaSessions = new Map<
+    string,
+    PendingMetaOAuthSession
+  >();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly encryptionService: EncryptionService,
     @Optional() private readonly configService?: ConfigService<AppConfig, true>,
   ) {}
+
+  private pruneExpiredMetaSessions(): void {
+    const now = Date.now();
+    for (const [id, session] of this.pendingMetaSessions.entries()) {
+      if (now > session.expiresAtMs) {
+        this.pendingMetaSessions.delete(id);
+      }
+    }
+  }
+
+  private normalizeOAuthTarget(
+    provider: OAuthProvider,
+    rawTarget?: string,
+  ): OAuthTarget {
+    if (provider === 'linkedin') return 'linkedin';
+    return rawTarget?.trim().toLowerCase() === 'instagram'
+      ? 'instagram'
+      : 'facebook';
+  }
 
   private signOAuthState(payload: OAuthStatePayload): string {
     const secret =
@@ -128,21 +200,22 @@ export class SocialAccountsService {
   getOAuthAuthorizeUrl(
     userId: string,
     rawProvider: string,
+    rawTarget?: string,
   ): { authorizeUrl: string; provider: OAuthProvider; redirectUri: string } {
     const provider = this.normalizeOAuthProvider(rawProvider);
+    const target = this.normalizeOAuthTarget(provider, rawTarget);
     const integrations = this.configService?.get('integrations', {
       infer: true,
     });
     const apiPrefix =
       this.configService?.get('apiPrefix', { infer: true }) || 'api/v1';
-    const backendPublicUrl = (
-      integrations?.backendPublicUrl || 'http://localhost:3000'
-    ).replace(/\/+$/, '');
-    const redirectUri = `${backendPublicUrl}/${apiPrefix}/social-accounts/oauth/${provider}/callback`;
+    const backendOrigin = resolvePublicOrigin(integrations?.backendPublicUrl);
+    const redirectUri = `${backendOrigin}/${apiPrefix}/social-accounts/oauth/${provider}/callback`;
     const state = this.signOAuthState({
       userId,
       provider,
-      exp: Date.now() + 10 * 60_000,
+      target,
+      exp: Date.now() + META_SESSION_TTL_MS,
     });
 
     if (provider === 'meta') {
@@ -158,8 +231,7 @@ export class SocialAccountsService {
         redirect_uri: redirectUri,
         state,
         response_type: 'code',
-        scope:
-          'pages_show_list,pages_manage_posts,pages_read_engagement,instagram_basic,instagram_content_publish',
+        scope: META_OAUTH_SCOPES.join(','),
       });
       return {
         provider,
@@ -193,6 +265,7 @@ export class SocialAccountsService {
     code?: string,
     rawState?: string,
     oauthError?: string,
+    oauthErrorDescription?: string,
   ): Promise<string> {
     const provider = this.normalizeOAuthProvider(rawProvider);
     const frontendUrl = (
@@ -201,9 +274,14 @@ export class SocialAccountsService {
     ).replace(/\/+$/, '');
 
     const failRedirect = (reason: string) =>
-      `${frontendUrl}/accounts?oauth=error&provider=${encodeURIComponent(provider)}&reason=${encodeURIComponent(reason.slice(0, 140))}`;
+      `${frontendUrl}/accounts?oauth=error&provider=${encodeURIComponent(provider)}&reason=${encodeURIComponent(reason.slice(0, 220))}`;
 
-    if (oauthError) return failRedirect(oauthError);
+    if (oauthError) {
+      const combined = oauthErrorDescription
+        ? `${oauthError}: ${oauthErrorDescription}`
+        : oauthError;
+      return failRedirect(combined);
+    }
     if (!code || !rawState) return failRedirect('Missing code or state.');
 
     let state: OAuthStatePayload;
@@ -220,10 +298,8 @@ export class SocialAccountsService {
     });
     const apiPrefix =
       this.configService?.get('apiPrefix', { infer: true }) || 'api/v1';
-    const backendPublicUrl = (
-      integrations?.backendPublicUrl || 'http://localhost:3000'
-    ).replace(/\/+$/, '');
-    const redirectUri = `${backendPublicUrl}/${apiPrefix}/social-accounts/oauth/${provider}/callback`;
+    const backendOrigin = resolvePublicOrigin(integrations?.backendPublicUrl);
+    const redirectUri = `${backendOrigin}/${apiPrefix}/social-accounts/oauth/${provider}/callback`;
 
     try {
       if (provider === 'meta') {
@@ -255,54 +331,85 @@ export class SocialAccountsService {
           );
         }
 
+        const fields =
+          'id,name,access_token,fan_count,picture.type(normal){url},instagram_business_account{id,username,name,profile_picture_url,followers_count}';
         const pagesRes = await fetch(
-          `https://graph.facebook.com/${version}/me/accounts?fields=id,name,access_token`,
+          `https://graph.facebook.com/${version}/me/accounts?fields=${encodeURIComponent(fields)}&limit=100`,
           {
             headers: { Authorization: `Bearer ${tokenData.access_token}` },
             signal: AbortSignal.timeout(15_000),
           },
         );
         const pagesData = (await pagesRes.json().catch(() => null)) as {
-          data?: Array<{ id?: string; name?: string; access_token?: string }>;
+          data?: Array<{
+            id?: string;
+            name?: string;
+            access_token?: string;
+            fan_count?: number;
+            picture?: { data?: { url?: string } };
+            instagram_business_account?: {
+              id?: string;
+              username?: string;
+              name?: string;
+              profile_picture_url?: string;
+              followers_count?: number;
+            };
+          }>;
+          error?: { message?: string };
         } | null;
-        const page = pagesData?.data?.[0];
-        if (!page?.id || !page.name) {
+
+        if (!pagesRes.ok) {
+          return failRedirect(
+            pagesData?.error?.message || 'Failed to load Facebook Pages.',
+          );
+        }
+
+        const validPages: PendingMetaPage[] = (pagesData?.data ?? [])
+          .filter(
+            (p): p is NonNullable<typeof p> & { id: string; name: string } =>
+              Boolean(p?.id && p?.name),
+          )
+          .map((p) => {
+            const ig = p.instagram_business_account;
+            return {
+              id: p.id,
+              name: p.name,
+              pageAccessToken: p.access_token || tokenData.access_token!,
+              avatarUrl: p.picture?.data?.url ?? null,
+              followersCount:
+                typeof p.fan_count === 'number' ? p.fan_count : null,
+              instagramBusinessAccount: ig?.id
+                ? {
+                    id: ig.id,
+                    username: ig.username ?? null,
+                    name: ig.name || ig.username || 'Instagram Account',
+                    profilePictureUrl: ig.profile_picture_url ?? null,
+                    followersCount:
+                      typeof ig.followers_count === 'number'
+                        ? ig.followers_count
+                        : null,
+                  }
+                : null,
+            };
+          });
+
+        if (validPages.length === 0) {
           return failRedirect('No Facebook Pages found on this Meta account.');
         }
 
-        const now = new Date();
-        await this.prisma.socialAccount.upsert({
-          where: {
-            userId_platform_externalAccountId: {
-              userId: state.userId,
-              platform: SocialAccountPlatform.FACEBOOK,
-              externalAccountId: page.id,
-            },
-          },
-          create: {
-            userId: state.userId,
-            platform: SocialAccountPlatform.FACEBOOK,
-            externalAccountId: page.id,
-            displayName: page.name,
-            status: ConnectionStatus.CONNECTED,
-            encryptedAccessToken: this.encryptionService.encrypt(
-              page.access_token || tokenData.access_token,
-            ),
-            connectedAt: now,
-            lastSyncedAt: now,
-          },
-          update: {
-            displayName: page.name,
-            status: ConnectionStatus.CONNECTED,
-            encryptedAccessToken: this.encryptionService.encrypt(
-              page.access_token || tokenData.access_token,
-            ),
-            connectedAt: now,
-            lastSyncedAt: now,
-            lastError: null,
-          },
+        this.pruneExpiredMetaSessions();
+        const sessionId = randomUUID();
+        const target: 'facebook' | 'instagram' =
+          state.target === 'instagram' ? 'instagram' : 'facebook';
+        this.pendingMetaSessions.set(sessionId, {
+          id: sessionId,
+          userId: state.userId,
+          target,
+          expiresAtMs: Date.now() + META_SESSION_TTL_MS,
+          pages: validPages,
         });
-        return `${frontendUrl}/accounts?oauth=success&provider=meta`;
+
+        return `${frontendUrl}/accounts?oauth=select&provider=meta&session=${encodeURIComponent(sessionId)}&target=${target}`;
       }
 
       // LinkedIn
@@ -356,6 +463,20 @@ export class SocialAccountsService {
       const expiresAt = tokenData.expires_in
         ? new Date(Date.now() + tokenData.expires_in * 1000)
         : null;
+      await this.prisma.socialAccount.updateMany({
+        where: {
+          userId: state.userId,
+          platform: SocialAccountPlatform.LINKEDIN,
+          status: ConnectionStatus.CONNECTED,
+          NOT: { externalAccountId: profile.sub },
+        },
+        data: {
+          status: ConnectionStatus.DISCONNECTED,
+          encryptedAccessToken: null,
+          encryptedRefreshToken: null,
+          lastError: null,
+        },
+      });
       await this.prisma.socialAccount.upsert({
         where: {
           userId_platform_externalAccountId: {
@@ -396,6 +517,188 @@ export class SocialAccountsService {
         err instanceof Error ? err.message : 'OAuth connection failed.',
       );
     }
+  }
+
+  getMetaOAuthSession(
+    userId: string,
+    sessionId: string,
+  ): MetaOAuthSessionResponseDto {
+    this.pruneExpiredMetaSessions();
+    const session = this.pendingMetaSessions.get(sessionId);
+    if (!session || session.userId !== userId) {
+      throw new NotFoundException(
+        'Meta OAuth selection session expired or not found. Please start OAuth again.',
+      );
+    }
+
+    return {
+      sessionId: session.id,
+      target: session.target,
+      expiresAt: new Date(session.expiresAtMs).toISOString(),
+      pages: session.pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatarUrl: p.avatarUrl,
+        followersCount: p.followersCount,
+        instagramBusinessAccount: p.instagramBusinessAccount,
+      })),
+    };
+  }
+
+  async completeMetaOAuthSelection(
+    userId: string,
+    dto: CompleteMetaOAuthSelectionDto,
+  ): Promise<SocialAccountResponseDto[]> {
+    if (!dto.facebookPageId && !dto.instagramAccountId) {
+      throw new BadRequestException(
+        'Select at least one Facebook Page or Instagram Business Account.',
+      );
+    }
+
+    this.pruneExpiredMetaSessions();
+    const session = this.pendingMetaSessions.get(dto.sessionId);
+    if (!session || session.userId !== userId) {
+      throw new NotFoundException(
+        'Meta OAuth selection session expired or not found. Please start OAuth again.',
+      );
+    }
+
+    const connected: SocialAccountResponseDto[] = [];
+    const now = new Date();
+
+    if (dto.facebookPageId) {
+      const page = session.pages.find((p) => p.id === dto.facebookPageId);
+      if (!page) {
+        throw new BadRequestException(
+          'Selected Facebook Page was not found in this OAuth session.',
+        );
+      }
+
+      await this.prisma.socialAccount.updateMany({
+        where: {
+          userId,
+          platform: SocialAccountPlatform.FACEBOOK,
+          status: ConnectionStatus.CONNECTED,
+          NOT: { externalAccountId: page.id },
+        },
+        data: {
+          status: ConnectionStatus.DISCONNECTED,
+          encryptedAccessToken: null,
+          encryptedRefreshToken: null,
+          lastError: null,
+        },
+      });
+
+      const savedFb = await this.prisma.socialAccount.upsert({
+        where: {
+          userId_platform_externalAccountId: {
+            userId,
+            platform: SocialAccountPlatform.FACEBOOK,
+            externalAccountId: page.id,
+          },
+        },
+        create: {
+          userId,
+          platform: SocialAccountPlatform.FACEBOOK,
+          externalAccountId: page.id,
+          displayName: page.name,
+          avatarUrl: page.avatarUrl,
+          followersCount: page.followersCount,
+          scopes: META_OAUTH_SCOPES,
+          status: ConnectionStatus.CONNECTED,
+          encryptedAccessToken: this.encryptionService.encrypt(
+            page.pageAccessToken,
+          ),
+          connectedAt: now,
+          lastSyncedAt: now,
+        },
+        update: {
+          displayName: page.name,
+          avatarUrl: page.avatarUrl,
+          followersCount: page.followersCount,
+          scopes: META_OAUTH_SCOPES,
+          status: ConnectionStatus.CONNECTED,
+          encryptedAccessToken: this.encryptionService.encrypt(
+            page.pageAccessToken,
+          ),
+          connectedAt: now,
+          lastSyncedAt: now,
+          lastError: null,
+        },
+      });
+      connected.push(toSocialAccountResponse(savedFb));
+    }
+
+    if (dto.instagramAccountId) {
+      const ownerPage = session.pages.find(
+        (p) => p.instagramBusinessAccount?.id === dto.instagramAccountId,
+      );
+      const ig = ownerPage?.instagramBusinessAccount;
+      if (!ownerPage || !ig) {
+        throw new BadRequestException(
+          'Selected Instagram Business Account was not found in this OAuth session.',
+        );
+      }
+
+      await this.prisma.socialAccount.updateMany({
+        where: {
+          userId,
+          platform: SocialAccountPlatform.INSTAGRAM,
+          status: ConnectionStatus.CONNECTED,
+          NOT: { externalAccountId: ig.id },
+        },
+        data: {
+          status: ConnectionStatus.DISCONNECTED,
+          encryptedAccessToken: null,
+          encryptedRefreshToken: null,
+          lastError: null,
+        },
+      });
+
+      const savedIg = await this.prisma.socialAccount.upsert({
+        where: {
+          userId_platform_externalAccountId: {
+            userId,
+            platform: SocialAccountPlatform.INSTAGRAM,
+            externalAccountId: ig.id,
+          },
+        },
+        create: {
+          userId,
+          platform: SocialAccountPlatform.INSTAGRAM,
+          externalAccountId: ig.id,
+          displayName: ig.name,
+          handle: ig.username ? `@${ig.username}` : null,
+          avatarUrl: ig.profilePictureUrl,
+          followersCount: ig.followersCount,
+          scopes: META_OAUTH_SCOPES,
+          status: ConnectionStatus.CONNECTED,
+          encryptedAccessToken: this.encryptionService.encrypt(
+            ownerPage.pageAccessToken,
+          ),
+          connectedAt: now,
+          lastSyncedAt: now,
+        },
+        update: {
+          displayName: ig.name,
+          handle: ig.username ? `@${ig.username}` : null,
+          avatarUrl: ig.profilePictureUrl,
+          followersCount: ig.followersCount,
+          scopes: META_OAUTH_SCOPES,
+          status: ConnectionStatus.CONNECTED,
+          encryptedAccessToken: this.encryptionService.encrypt(
+            ownerPage.pageAccessToken,
+          ),
+          connectedAt: now,
+          lastSyncedAt: now,
+          lastError: null,
+        },
+      });
+      connected.push(toSocialAccountResponse(savedIg));
+    }
+
+    this.pendingMetaSessions.delete(session.id);
+    return connected;
   }
 
   private sealOptionalToken(
